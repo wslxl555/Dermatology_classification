@@ -37,6 +37,7 @@ migration_*/
 labeled/
 unlabeled/
 predict/
+paper/
 
 # === Old / backup project copies ===
 pre_dermatology_classifier/
