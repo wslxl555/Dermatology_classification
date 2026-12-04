@@ -25,6 +25,11 @@ Thumbs.db
 checkpoints/
 outputs/
 
+# === Cache & derived artifacts ===
+*.pkl
+*.npz
+derm1m_diagnosis/cache/
+
 # === Archives & backups ===
 *.zip
 *.tar

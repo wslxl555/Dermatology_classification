@@ -106,7 +106,7 @@
 - "丘疹性荨麻疹"（papular urticaria）是虫咬皮炎，有水疱/糜烂/鳞屑，与真荨麻疹（风团）病灶形态相反——**这是"荨麻疹 vs 湿疹"混淆的根因**。
 - 建议：按文件名细粒度诊断重贴标签（方案 A，代价最小）。
 
-### 3.8 Derm1M 概念瓶颈 + 本体树（`concept_ontology.py`）
+### 3.8 Derm1M 概念瓶颈 + 本体树（`concept_ontology.py` / `map_lesions.py`）
 
 绕开脏目录标签，用 Derm1M 标准本体做分类框架：
 
@@ -117,6 +117,11 @@
 - 交叉表（目录标签 vs 本体分类，227 患者）**一致率仅 ~51.5%**。
 - 荨麻疹目录 47 例被本体重归类为"湿疹性皮炎"（正是丘疹性荨麻疹）；湿疹目录 18 例被归为荨麻疹。
 - 本体一级大类分布：炎症性 171、自身免疫性大疱病 56。
+- **纯标签映射入口 `map_lesions.py`**：只读 LabelMe 形态标签（忽略文件名/目录/颜色），
+  支持 `--labels` / `--json` / `--dir` 三种输入；`--color` 开关读图算红/棕褐占比，
+  纳入 `erythema` / `brown(hyperpigmentation)` 颜色概念。
+  验证：接触性皮炎目录 7 张，加颜色后 2 张"证据不足"→"接触性皮炎"（颜色补足弱标签证据）；
+  颜色是辅助信号，不翻转形态强信号（荨麻疹目录 47→湿疹 不变）。
 
 ### 3.9 DermLIP 零样本概念标注 + 官方 ontology（网络就绪版）
 
@@ -163,6 +168,7 @@
 | `derm1m_diagnosis/cli.py` | 命令行入口 | ✅ |
 | `derm1m_diagnosis/lesion_signature.py` | 病灶签名 → 病种（规则/学习/融合/颜色消融） | ✅ |
 | `derm1m_diagnosis/concept_ontology.py` | Derm1M 概念瓶颈 + 本体树分类 | ✅ |
+| `derm1m_diagnosis/map_lesions.py` | 纯病灶标签 → ontology 映射（含 --color） | ✅ |
 | `derm1m_diagnosis/dermlip.py` | DermLIP 零样本概念标注 | ⏳ 等权重 |
 | `derm1m_diagnosis/ontology_loader.py` | 官方 ontology.json 下载解析 | ⏳ 等网络 |
 | `panderm_integration/` | PanDerm ViT linear probe + 检测骨干 | ⏳ 等权重 |
