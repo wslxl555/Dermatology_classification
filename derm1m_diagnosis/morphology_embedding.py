@@ -306,7 +306,7 @@ def analyze_space(embeddings, labels, class_names, k=5):
         if len(idx) > 1:
             intra[c] = float(1 - (E[idx] @ centers[c]).mean())
     names = list(centers.keys())
-    inter = [float(1 - centers[a] @ centers[b])
+    inter = [float(1 - centers[names[a]] @ centers[names[b]])
              for a in range(len(names)) for b in range(a + 1, len(names))]
     return {"knn_acc": acc,
             "intra_mean": float(np.mean(list(intra.values()))) if intra else 0.0,
