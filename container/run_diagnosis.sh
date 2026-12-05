@@ -32,7 +32,7 @@ PROJECT_DIR=/root/wslxl555/Dermatology_classification
 
 echo ""
 echo "=== 运行实验 ==="
-docker run --gpus all -d --name train04 \
+docker run --gpus all --shm-size=8g -d --name train04 \
     -v "$PROJECT_DIR":/workspace \
     -v /root/.cache/torch/hub/checkpoints:/root/.cache/torch/hub/checkpoints \
     "$IMAGE" \
