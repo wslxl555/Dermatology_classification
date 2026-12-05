@@ -36,7 +36,7 @@ docker run --gpus all -d --name train04 \
     -v "$PROJECT_DIR":/workspace \
     -v /root/.cache/torch/hub/checkpoints:/root/.cache/torch/hub/checkpoints \
     "$IMAGE" \
-    bash -lc "source /opt/conda/bin/activate && \
+    bash -lc "command -v python >/dev/null 2>&1 || ln -s /usr/bin/python3 /usr/bin/python; \
               cd /workspace/derm1m_diagnosis && \
               bash run_diagnosis.sh"
 echo ""
