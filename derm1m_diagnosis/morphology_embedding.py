@@ -266,12 +266,13 @@ def train_encoder(crops, labels, num_classes, device, epochs=6, batch_size=8,
 @torch.no_grad()
 def extract_embeddings(model, crops, device, batch_size=32):
     model.eval()
+    mean = torch.tensor([0.485, 0.456, 0.406], device=device).view(1, 3, 1, 1)
+    std = torch.tensor([0.228, 0.224, 0.225], device=device).view(1, 3, 1, 1)
     embs = []
     for i in range(0, len(crops), batch_size):
         batch = crops[i:i + batch_size]
         x = torch.from_numpy(np.asarray(batch).astype(np.float32) / 255.0).permute(0, 3, 1, 2).to(device)
-        x = (x - torch.tensor([0.485, 0.456, 0.406]).view(1, 3, 1, 1)) / \
-            torch.tensor([0.228, 0.224, 0.225]).view(1, 3, 1, 1)
+        x = (x - mean) / std
         embs.append(model(x).cpu().numpy().astype(np.float32))
     return np.vstack(embs)
 
