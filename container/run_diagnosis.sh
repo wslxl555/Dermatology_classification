@@ -7,20 +7,23 @@
 #   - dermatology_detection/data/label_mapping.py   （用于解析 15 类标签）
 #   - derm1m_diagnosis/morphology_embedding.py
 #   - derm1m_diagnosis/run_gpu_experiment.py
-#   - 本脚本 run_gpu.sh
+#   - 本脚本 run_diagnosis.sh
 #
 # 用法:
-#   bash run_gpu.sh                        # 默认 20 epoch, batch 64
-#   bash run_gpu.sh -- --epochs 30 --batch_size 128
-#   bash run_gpu.sh -- --no-tsne
+#   bash run_diagnosis.sh                        # 默认 20 epoch, batch 64
+#   bash run_diagnosis.sh -- --epochs 30 --batch_size 128
+#   bash run_diagnosis.sh -- --no-tsne
 # =============================================================================
 set -e
 
+IMAGE=dermatology_env:latest
+# ★ 改成 Docker 服务器上项目目录的实际路径（训练时要挂载进容器）
+PROJECT_DIR=/root/wslxl555/Dermatology_classification
 echo "=== [1/3] 安装依赖 ==="
 # 根据 CUDA 版本二选一：
 #   CUDA 11.8 ->  cu118
 #   CUDA 12.1 ->  cu121
-pip install torch torchvision --index-url https://download.pytorch.org/whl/cu121
+#pip install torch torchvision --index-url https://download.pytorch.org/whl/cu121
 pip install opencv-python scikit-learn matplotlib numpy
 
 echo ""
@@ -29,9 +32,13 @@ python -c "import torch; print('CUDA available:', torch.cuda.is_available()); pr
 
 echo ""
 echo "=== [3/3] 运行实验 ==="
-cd "$(dirname "$0")"
-python derm1m_diagnosis/run_gpu_experiment.py --epochs 20 --batch_size 64 "$@"
-
+docker run --gpus all -d --name train04 \
+    -v "$PROJECT_DIR":/workspace \
+    -v /root/.cache/torch/hub/checkpoints:/root/.cache/torch/hub/checkpoints \
+    "$IMAGE" \
+    bash -lc "source /opt/conda/bin/activate && \
+              cd /workspace/dermatology_diagnosis && \
+              bash run_diagnosis.sh"
 echo ""
 echo "=== 完成 ==="
 echo "产物在 derm1m_diagnosis/outputs/ 下："
@@ -41,4 +48,4 @@ echo "  morph_tsne.png            t-SNE 可视化"
 echo "  morph_report.txt          指标报告"
 echo ""
 echo "提示：显存不足（OOM）时，把 batch_size 降到 32 重跑："
-echo "  bash run_gpu.sh -- --batch_size 32"
+echo "  bash run_diagnosis.sh -- --batch_size 32"
