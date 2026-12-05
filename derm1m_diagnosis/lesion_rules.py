@@ -9,15 +9,15 @@ Stage2/3 的符号规则层：皮损类型 + 数量 → 疾病证据打分。
   - 湿疹(eczema)：丘疹/斑块 + 鳞屑/痂/苔藓化 + 抓痕，是"炎症+角质异常+瘙痒"的组合。
   - 荨麻疹(urticaria)：无鳞屑/痂/糜烂/瘢痕（无表皮破坏），以斑片/斑块(风团)为主。
 
-注意：当前 15 类皮损里没有 wheal(风团)——荨麻疹的标志性皮损，
+注意：当前 14 类皮损里没有 wheal(风团)——荨麻疹的标志性皮损，
 因此荨麻疹在本层只能靠"缺乏鳞屑/糜烂"的负证据 + DermLIP 视觉信号兜底。
 """
 
 import math
 
-# 与 dermatology_detection/config.py 的 LESION_CLASSES 保持一致（15 类）
+# 与 dermatology_detection/config.py 的 LESION_CLASSES 保持一致（14 类）
 LESION_CLASSES = [
-    "macule", "patch", "papule", "plaque", "nodule",
+    "macule", "patch", "papule", "plaque",
     "vesicle", "bulla", "pustule", "scale", "crust",
     "erosion", "excoriation", "scar", "lichenification", "fissure",
 ]
@@ -36,7 +36,6 @@ LESION_CLASSES_ZH = {
     "patch": "斑片",
     "papule": "丘疹",
     "plaque": "斑块",
-    "nodule": "结节",
     "vesicle": "水疱",
     "bulla": "大疱",
     "pustule": "脓疱",
@@ -57,7 +56,6 @@ EVIDENCE_WEIGHTS = {
         "patch": 0.3,
         "papule": 0.6,          # 丘疹是急性湿疹常见原发皮损
         "plaque": 0.5,
-        "nodule": 0.1,          # 结节性痒疹与慢性湿疹相关
         "vesicle": 0.4,         # 急性湿疹可有小水疱
         "bulla": -0.3,          # 大疱不典型
         "pustule": 0.1,         # 继发感染偶见
@@ -74,7 +72,6 @@ EVIDENCE_WEIGHTS = {
         "patch": 0.2,
         "papule": 0.0,
         "plaque": 0.2,
-        "nodule": 0.0,
         "vesicle": 0.5,         # 早期小水疱
         "bulla": 1.0,           # 大疱——关键信号
         "pustule": 0.1,         # 偶见无菌性脓疱
@@ -91,7 +88,6 @@ EVIDENCE_WEIGHTS = {
         "patch": 0.4,           # 大片风团
         "papule": 0.2,
         "plaque": 0.4,          # 荨麻疹样斑块
-        "nodule": 0.0,
         "vesicle": -0.3,        # 无疱
         "bulla": -0.4,          # 无大疱
         "pustule": 0.0,

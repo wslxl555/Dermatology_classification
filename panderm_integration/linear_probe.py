@@ -5,7 +5,7 @@ PanDerm 线性探测（linear probe）：冻结 PanDerm ViT，抽 CLS 特征 →
   1) --task disease       整图 → 疾病分类（湿疹/类天疱疹/荨麻疹/接触性皮炎，
                           标签来自图片所在目录名，无需 JSON）。
   2) --task lesion_type   病灶 crop → 皮损类型（复用 dermatology_classifier 的
-                          lesion_crops 解析 LabelMe，15 类形态）。
+                          lesion_crops 解析 LabelMe，14 类形态）。
 
 权重就绪后会自动加载 PanDerm；没有权重时可用 --dummy 用假编码器验证整条流水线
 （无需 timm / PanDerm 权重）。

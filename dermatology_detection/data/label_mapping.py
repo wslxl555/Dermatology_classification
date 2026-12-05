@@ -1,6 +1,6 @@
 """
 标签标准化:将 217+ 个原始标注标签(双语、含拼写错误)
-映射到 15 个标准化的皮损类别。
+映射到 14 个标准化的皮损类别。
 
 原始标签来自 4 个疾病文件夹下的 LabelMe JSON 文件:
   - 湿疹: 英文标签 (Plaque, Papule, Patch, ...)
@@ -19,7 +19,7 @@
 import re
 
 # =============================================================================
-# 标准化皮损类别(15 类)
+# 标准化皮损类别(14 类)
 # =============================================================================
 # 原发性皮损
 LESION_CLASSES = [
@@ -27,7 +27,6 @@ LESION_CLASSES = [
     "patch",           # 斑片
     "papule",          # 丘疹
     "plaque",          # 斑块
-    "nodule",          # 结节
     "vesicle",         # 水疱
     "bulla",           # 大疱
     "pustule",         # 脓疱
@@ -52,7 +51,6 @@ ZH_TO_EN_BASE = {
     "斑片": "patch",
     "丘疹": "papule",
     "斑块": "plaque",
-    "结节": "nodule",
     "水疱": "vesicle",
     "大疱": "bulla",   # 类天疱疹关键信号
     "脓疱": "pustule",
@@ -120,7 +118,6 @@ EN_BASE_TO_CLASS = {
     "Patch": "patch",
     "Papule": "papule",
     "Plaque": "plaque",
-    "Nodule": "nodule",
     "Vesicle": "vesicle",
     "Bulla": "bulla",   # 类天疱疹关键信号
     "Pustule": "pustule",

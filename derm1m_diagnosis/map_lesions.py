@@ -142,7 +142,7 @@ def _report(source, raw_labels, red=None, brown=None):
     if red is not None:
         print(f"颜色占比: 红 {red:.2f} / 棕褐 {brown:.2f}")
     zh = "、".join(f"{DETECTION_CLASSES_ZH[c]}×{n}" for c, n in counts.items())
-    print(f"解析为 15 类皮损: {zh or '(无)'}")
+    print(f"解析为 14 类皮损: {zh or '(无)'}")
     print(format_ontology_result(res, concepts))
     return res
 

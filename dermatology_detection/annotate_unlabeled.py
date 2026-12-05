@@ -6,7 +6,7 @@
   3. CSV 汇总 —— 每个检测框一行
 
 疾病真值取自图片所在目录名（湿疹 / 类天疱疹 / 荨麻疹）。
-皮损类型来自 15 类 LESION_CLASSES。
+皮损类型来自 14 类 LESION_CLASSES。
 
 用法:
     python annotate_unlabeled.py --checkpoint best.pth

@@ -1,10 +1,10 @@
 """
-学习 15 类原发/继发皮损形态的像素级特征表示（embedding）。【内存优化版】
+学习 14 类原发/继发皮损形态的像素级特征表示（embedding）。【内存优化版】
 
 从 labeled 的锚框内区域（病灶 crop）学习，训练 CNN 编码器把每个病灶映射到
-特征空间，使 15 类皮损在特征空间中清晰可分（同类聚集、异类分开）。
+特征空间，使 14 类皮损在特征空间中清晰可分（同类聚集、异类分开）。
 
-15 类 = 原发 8（斑疹/斑片/丘疹/斑块/结节/水疱/大疱/脓疱）+ 继发 7
+14 类 = 原发 7（斑疹/斑片/丘疹/斑块/水疱/大疱/脓疱）+ 继发 7
 （鳞屑/痂/糜烂/抓痕/瘢痕/苔藓化/皲裂）。复合标签按诊断优先级取单标签。
 
 内存优化（应对低内存环境）：
@@ -46,7 +46,7 @@ from data.label_mapping import parse_label, LESION_CLASSES  # noqa: E402
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff", ".webp"}
 LESION_ZH = {
     "macule": "斑疹", "patch": "斑片", "papule": "丘疹", "plaque": "斑块",
-    "nodule": "结节", "vesicle": "水疱", "bulla": "大疱", "pustule": "脓疱",
+    "vesicle": "水疱", "bulla": "大疱", "pustule": "脓疱",
     "scale": "鳞屑", "crust": "痂", "erosion": "糜烂", "excoriation": "抓痕",
     "scar": "瘢痕", "lichenification": "苔藓化", "fissure": "皲裂",
 }
@@ -54,7 +54,7 @@ LESION_IDX = {c: i for i, c in enumerate(LESION_CLASSES)}
 IMG_SIZE = 224
 
 PRIORITY = ["bulla", "pustule", "vesicle", "lichenification", "scale", "erosion",
-            "fissure", "excoriation", "crust", "nodule", "papule", "plaque",
+            "fissure", "excoriation", "crust", "papule", "plaque",
             "patch", "macule", "scar"]
 
 
@@ -157,7 +157,7 @@ def load_or_extract(labeled_root, min_size, cache_dir):
 # =============================================================================
 # 编码器 + 数据集
 # =============================================================================
-def build_encoder(backbone="resnet50", num_classes=15, pretrained=True):
+def build_encoder(backbone="resnet50", num_classes=14, pretrained=True):
     base = models.resnet50(weights=models.ResNet50_Weights.IMAGENET1K_V1
                            if pretrained else None)
     feat_dim = 2048
@@ -315,7 +315,7 @@ def analyze_space(embeddings, labels, class_names, k=5):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="学习 15 类皮损形态 embedding（内存优化）")
+    ap = argparse.ArgumentParser(description="学习 14 类皮损形态 embedding（内存优化）")
     ap.add_argument("--labeled_root", type=str, default=str(_PROJECT_ROOT / "labeled"))
     ap.add_argument("--min_size", type=int, default=8)
     ap.add_argument("--epochs", type=int, default=6)
@@ -336,7 +336,7 @@ def main():
 
     device = args.device or ("cuda" if torch.cuda.is_available() else "cpu")
     print("=" * 64)
-    print("学习 15 类皮损形态 embedding（内存优化版）")
+    print("学习 14 类皮损形态 embedding（内存优化版）")
     print("=" * 64)
 
     crops, labels, patients, class_names = load_or_extract(

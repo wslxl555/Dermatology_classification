@@ -2,7 +2,7 @@
 TransUNet / TransCASCADE 风格的「分割式检测」头。
 
 与现有框回归类头（FCOS / Faster R-CNN / YOLOv8 / RT-DETR）互补：
-本头输出逐像素的分割图（15 类 + 背景），推理时用连通域分析把每个
+本头输出逐像素的分割图（14 类 + 背景），推理时用连通域分析把每个
 连通分量转成边界框（detection-by-segmentation），对粘连/不规则病灶更鲁棒。
 
 架构：

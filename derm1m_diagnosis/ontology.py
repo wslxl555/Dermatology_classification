@@ -16,14 +16,14 @@ Derm1M 对齐的皮损 → 疾病临床本体（离线知识库）。
        - "lichenification" → thickened and leathery
   2. 标准皮肤病学（Rook's / Fitzpatrick's Dermatology）的皮损-疾病关联。
 
-皮损类别与 dermatology_detection/config.py 的 LESION_CLASSES（15 类）严格一致，
+皮损类别与 dermatology_detection/config.py 的 LESION_CLASSES（14 类）严格一致，
 即检测器（inference/detect_lesions.py）的真实输出词汇表。
 """
 
 from pathlib import Path
 
 # =============================================================================
-# 皮损检测类别（15 类，与 dermatology_detection/config.py 的 LESION_CLASSES
+# 皮损检测类别（14 类，与 dermatology_detection/config.py 的 LESION_CLASSES
 # 严格一致 —— 检测器 detect_lesions.py 的真实输出）
 # =============================================================================
 DETECTION_CLASSES = [
@@ -32,7 +32,6 @@ DETECTION_CLASSES = [
     "patch",           # 斑片
     "papule",          # 丘疹
     "plaque",          # 斑块
-    "nodule",          # 结节
     "vesicle",         # 水疱
     "bulla",           # 大疱（类天疱疹关键信号）
     "pustule",         # 脓疱
@@ -48,7 +47,7 @@ DETECTION_CLASSES = [
 
 DETECTION_CLASSES_ZH = {
     "macule": "斑疹", "patch": "斑片", "papule": "丘疹", "plaque": "斑块",
-    "nodule": "结节", "vesicle": "水疱", "bulla": "大疱", "pustule": "脓疱",
+    "vesicle": "水疱", "bulla": "大疱", "pustule": "脓疱",
     "scale": "鳞屑", "crust": "痂", "erosion": "糜烂", "excoriation": "抓痕",
     "scar": "瘢痕", "lichenification": "苔藓化", "fissure": "皲裂",
     # 兼容 dermatology_classifier/detector 的旧 10 类词汇（"other" 为低频合并桶）
@@ -61,7 +60,7 @@ DETECTION_CLASS_ZH_TO_EN = {zh: en for en, zh in DETECTION_CLASSES_ZH.items()}
 # Derm1M 临床概念 → 检测类别 的映射
 # =============================================================================
 # Derm1M 的 130 个概念里，与「原发性/继发性皮损形态」相关的概念映射到
-# 本项目的 15 类检测类别。两个特殊映射：
+# 本项目的 14 类检测类别。两个特殊映射：
 #   * "wheal"(风团) 是荨麻疹的特征性损害，但本项目检测器没有独立的 wheal 类，
 #     临床/检测上最接近「丘疹(papule)/斑块(plaque)」，故映射到二者。
 #   * "erythema"(红斑) 是颜色概念，最接近「斑疹(macule)」（红斑性斑疹）。
@@ -70,7 +69,6 @@ DERM1M_CONCEPT_TO_DETECTION = {
     "patch": "patch",
     "papule": "papule",
     "plaque": "plaque",
-    "nodule": "nodule",
     "vesicle": "vesicle",
     "bulla": "bulla",
     "pustule": "pustule",
@@ -86,7 +84,6 @@ DERM1M_CONCEPT_TO_DETECTION = {
     "ulcer": "erosion",          # 溃疡 → 糜烂（本项目无独立溃疡类）
     "atrophy": "scar",           # 萎缩 → 瘢痕（近似）
     "xerosis": "scale",          # 干燥 → 鳞屑（近似，表面干燥脱屑）
-    "induration": "nodule",      # 硬结/水肿 → 结节（近似）
 }
 
 # 反向映射：检测类别 -> 可能的 Derm1M 概念（用于把检测结果翻译回 Derm1M 术语）
@@ -223,7 +220,7 @@ def coerce_lesion_name(name: str) -> str | None:
     if not n:
         return None
 
-    # 直接是检测类别（含 15 类 + 旧 "other"）
+    # 直接是检测类别（含 14 类 + 旧 "other"）
     if n in DETECTION_CLASSES or n == "other":
         return n
     # 中文检测类名

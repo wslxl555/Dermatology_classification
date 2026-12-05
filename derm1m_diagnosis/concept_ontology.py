@@ -2,7 +2,7 @@
 Derm1M 概念瓶颈 + 本体树分类（离线重建版）。
 
 思路（对齐 Derm1M 论文的 Concept Bottleneck + 4 级 ontology tree）：
-  ① 病灶特征（15 类皮损 + 颜色）→ 映射到 Derm1M 的 130 临床概念（标准概念词汇）
+  ① 病灶特征（14 类皮损 + 颜色）→ 映射到 Derm1M 的 130 临床概念（标准概念词汇）
   ② 用重建的 Derm1M ontology tree（疾病层级）作为分类依据，沿树做粗到细匹配
   ③ 输出每张图/每个患者的「层级诊断路径 + 证据概念」，而非现有 4 个脏目录标签
 
@@ -24,9 +24,9 @@ from .ontology import DETECTION_CLASSES, DETECTION_CLASSES_ZH
 # 每个 Derm1M 概念，附带「由哪些检测输出得到」以及是否为核心皮损概念。
 # color 类概念（erythema/brown）由病灶颜色占比近似得到。
 DERM1M_CONCEPTS = {
-    # 皮损形态概念（检测 15 类直接对应）
+    # 皮损形态概念（检测 14 类直接对应）
     "macule": "斑疹", "patch": "斑片", "papule": "丘疹", "plaque": "斑块",
-    "nodule": "结节", "vesicle": "水疱", "bulla": "大疱", "pustule": "脓疱",
+    "vesicle": "水疱", "bulla": "大疱", "pustule": "脓疱",
     "scale": "鳞屑", "crust": "痂", "erosion": "糜烂", "excoriation": "抓痕",
     "scar": "瘢痕", "lichenification": "苔藓化", "fissure": "皲裂",
     # 颜色 / 质地概念（由颜色占比近似）
@@ -42,7 +42,6 @@ DETECTION_TO_CONCEPTS = {
     "patch": ["patch"],
     "papule": ["papule"],           # 荨麻疹的风团在检测里主要落在 papule/plaque
     "plaque": ["plaque"],
-    "nodule": ["nodule"],
     "vesicle": ["vesicle"],
     "bulla": ["bulla"],
     "pustule": ["pustule"],

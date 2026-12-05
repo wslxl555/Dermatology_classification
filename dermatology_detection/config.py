@@ -36,7 +36,7 @@ DISEASE_CLASSES_ZH = {
 NUM_DISEASE_CLASSES = len(DISEASE_CLASSES)
 
 # =============================================================================
-# 标准化皮损标签(15 类)
+# 标准化皮损标签(14 类)
 # 与 data/label_mapping.py 的 LESION_CLASSES 保持严格一致。
 # =============================================================================
 # 原发性皮损
@@ -45,7 +45,6 @@ LESION_CLASSES = [
     "patch",           # 斑片 — 较大的斑疹(>1cm)
     "papule",          # 丘疹 — 小而实、隆起(<0.5cm)
     "plaque",          # 斑块 — 较大的扁平隆起(>0.5cm)
-    "nodule",          # 结节 — 深达真皮的实性隆起(>0.5cm)
     "vesicle",         # 水疱 — 小的含液疱(<0.5cm)
     "bulla",           # 大疱 — 大的含液疱(>0.5cm)，类天疱疹关键信号
     "pustule",         # 脓疱 — 含脓液的疱
@@ -59,7 +58,7 @@ LESION_CLASSES = [
     "fissure",         # 皲裂 — 线状裂口
 ]
 
-NUM_LESION_CLASSES = len(LESION_CLASSES)  # 15
+NUM_LESION_CLASSES = len(LESION_CLASSES)  # 14
 
 # =============================================================================
 # 检测头可选值（供 argparse / 文档使用）
@@ -74,7 +73,6 @@ LESION_CLASSES_ZH = {
     "patch": "斑片",
     "papule": "丘疹",
     "plaque": "斑块",
-    "nodule": "结节",
     "vesicle": "水疱",
     "bulla": "大疱",
     "pustule": "脓疱",

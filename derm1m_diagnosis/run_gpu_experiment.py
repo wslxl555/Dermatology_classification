@@ -1,12 +1,12 @@
 """
-GPU 机器上运行：学习 15 类原发/继发皮损形态的像素级特征表示（embedding）。
+GPU 机器上运行：学习 14 类原发/继发皮损形态的像素级特征表示（embedding）。
 
 完整验证流程（在 GPU 机器上跑，微调 ResNet50，不再冻结）：
   1) 提取病灶 crop（锚框内区域，resize 224，磁盘缓存）
   2) 微调 ResNet50 编码器（分层学习率：backbone 1e-4 / head 1e-3）
   3) 提取每个病灶的 2048 维 embedding
   4) 特征空间可分性分析：kNN 准确率、类内距离、类间距离
-  5) t-SNE 可视化 15 类在特征空间的分布（PNG）
+  5) t-SNE 可视化 14 类在特征空间的分布（PNG）
   6) 输出报告（txt）
 
 产物（outputs/ 下）：
@@ -93,7 +93,7 @@ def train_gpu(crops, labels, num_classes, device, epochs=20, batch_size=64,
 
 
 def visualize_tsne(embeddings, labels, class_names, out_png, max_points=3000):
-    """t-SNE 可视化 15 类在特征空间的分布。"""
+    """t-SNE 可视化 14 类在特征空间的分布。"""
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -119,7 +119,7 @@ def visualize_tsne(embeddings, labels, class_names, out_png, max_points=3000):
         ax.scatter(Z[idx, 0], Z[idx, 1], s=8, alpha=0.6,
                    color=cmap(i % 20), label=f"{LESION_ZH.get(c, c)}({c})")
     ax.legend(markerscale=3, fontsize=8, loc="center left", bbox_to_anchor=(1, 0.5))
-    ax.set_title("15 类皮损形态在 embedding 空间的 t-SNE 分布")
+    ax.set_title("14 类皮损形态在 embedding 空间的 t-SNE 分布")
     ax.set_xticks([]); ax.set_yticks([])
     fig.tight_layout()
     fig.savefig(out_png, dpi=150)
@@ -127,7 +127,7 @@ def visualize_tsne(embeddings, labels, class_names, out_png, max_points=3000):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="GPU：学习 15 类皮损形态 embedding")
+    ap = argparse.ArgumentParser(description="GPU：学习 14 类皮损形态 embedding")
     ap.add_argument("--labeled_root", type=str, default=str(_PROJECT_ROOT / "labeled"))
     ap.add_argument("--min_size", type=int, default=8)
     ap.add_argument("--epochs", type=int, default=20)
@@ -143,7 +143,7 @@ def main():
         print("[warn] 未检测到 CUDA，回退到 CPU（会慢很多）")
     device = "cuda" if torch.cuda.is_available() else "cpu"
     print("=" * 64)
-    print(f"GPU 实验：15 类皮损形态 embedding（设备 {device}）")
+    print(f"GPU 实验：14 类皮损形态 embedding（设备 {device}）")
     print("=" * 64)
 
     out_dir = Path(args.out_dir)
@@ -195,7 +195,7 @@ def main():
     # 报告
     report = out_dir / "morph_report.txt"
     lines = [
-        "15 类皮损形态 embedding 实验报告",
+        "14 类皮损形态 embedding 实验报告",
         "=" * 40,
         f"设备: {device}",
         f"病灶数: {len(labels)}，类别数: {len(class_names)}",
