@@ -139,7 +139,7 @@ fi
 #   - derm1m_diagnosis/morphology_embedding.py
 #   - derm1m_diagnosis/run_gpu_experiment.py
 #   - 本脚本 run_diagnosis.sh
-python derm1m_diagnosis/run_gpu_experiment.py --epochs 20 --batch_size 64 
+python run_gpu_experiment.py --epochs 20 --batch_size 32
 # =============================================================================
 # Step 1：多任务训练（检测 box+annotation + 疾病分类）
 # 训练完成后 checkpoint 保存在 outputs/checkpoints/best.pth

@@ -19,25 +19,25 @@ set -e
 IMAGE=dermatology_env:latest
 # ★ 改成 Docker 服务器上项目目录的实际路径（训练时要挂载进容器）
 PROJECT_DIR=/root/wslxl555/Dermatology_classification
-echo "=== [1/3] 安装依赖 ==="
+#echo "=== [1/3] 安装依赖 ==="
 # 根据 CUDA 版本二选一：
 #   CUDA 11.8 ->  cu118
 #   CUDA 12.1 ->  cu121
 #pip install torch torchvision --index-url https://download.pytorch.org/whl/cu121
-pip install opencv-python scikit-learn matplotlib numpy
+#pip install opencv-python scikit-learn matplotlib numpy -i https://pypi.tuna.tsinghua.edu.cn/simple
+
+#echo ""
+#echo "=== [2/3] 检查 CUDA ==="
+#python -c "import torch; print('CUDA available:', torch.cuda.is_available()); print('device:', torch.cuda.get_device_name(0) if torch.cuda.is_available(#) else 'CPU')"
 
 echo ""
-echo "=== [2/3] 检查 CUDA ==="
-python -c "import torch; print('CUDA available:', torch.cuda.is_available()); print('device:', torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'CPU')"
-
-echo ""
-echo "=== [3/3] 运行实验 ==="
+echo "=== 运行实验 ==="
 docker run --gpus all -d --name train04 \
     -v "$PROJECT_DIR":/workspace \
     -v /root/.cache/torch/hub/checkpoints:/root/.cache/torch/hub/checkpoints \
     "$IMAGE" \
     bash -lc "source /opt/conda/bin/activate && \
-              cd /workspace/dermatology_diagnosis && \
+              cd /workspace/derm1m_diagnosis && \
               bash run_diagnosis.sh"
 echo ""
 echo "=== 完成 ==="
