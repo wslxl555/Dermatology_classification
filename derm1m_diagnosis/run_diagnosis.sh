@@ -131,11 +131,11 @@ else
     echo "       建议先在登录节点运行: python download_weights.py --backbone convnext_tiny"
     echo "       本次将尝试联网加载；若计算节点无外网，会退化为随机初始化。"
 fi
-# GPU 机器上运行：学习 15 类皮损形态 embedding（验证脚本）
+# GPU 机器上运行：学习 14 类皮损形态 embedding（验证脚本）
 #
 # 需要上传到 GPU 机器的内容（保持目录结构）：
 #   - labeled/                        病灶标注图片（LabelMe JSON + 图片）
-#   - dermatology_detection/data/label_mapping.py   （用于解析 15 类标签）
+#   - dermatology_detection/data/label_mapping.py   （用于解析 14 类标签）
 #   - derm1m_diagnosis/morphology_embedding.py
 #   - derm1m_diagnosis/run_gpu_experiment.py
 #   - 本脚本 run_diagnosis.sh
