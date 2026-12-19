@@ -129,6 +129,34 @@
 - `ontology_loader.py`：官方 ontology.json 下载 + 自适应解析。
 - 均需网络/权重就绪；不依赖网络的部分已验证通过。
 
+### 3.10 unlabeled 图片映射到本体树（`similarity_propagate.py`）
+
+- **特征空间距离法**：整图 CNN 特征（`disease_cls_best.pth` 的 ConvNeXt-tiny，768 维）
+  → labeled/unlabeled 余弦最近邻 → unlabeled 继承 ontology 节点。
+- 623 张 unlabeled 全部映射：湿疹 279、类天疱疹 168、荨麻疹 160、接触性皮炎 9、证据不足 7。
+- 按目录（粗参考）验证，**再次独立印证脏标签**：类天疱疹 82%、湿疹 60%、荨麻疹仅 38%
+  与目录一致（荨麻疹目录 64 张漂到湿疹 = 丘疹性荨麻疹）。
+- 特征已缓存（`cache/sim_features.npz`），映射输出 CSV（`outputs/unlabeled_ontology.csv`）。
+
+### 3.11 形态 embedding 学习 + 检测→嵌入→判类（`morphology_embedding.py` / `lesion_detector.py` / `predict_lesions.py`）
+
+从"病灶签名"升级为"病灶形态 embedding 空间"，实现端到端判类：
+
+```
+病灶定位检测头(FasterRCNN 二值) ──锚框──> 裁剪区域 ──形态encoder(ResNet50→2048维)──>
+  与参考 15 类 embedding 余弦 kNN 对比 ──> 判断皮损类别(可解释，输出类别+置信度)
+```
+
+- **形态 embedding 学习**：从 4388 个病灶 crop 学习 15 类皮损形态的 ResNet50 特征表示。
+  数据现实：**nodule 零样本（仅 14 类）**、长尾（papule 892 / pustule 2 / scar 9）。
+- **病灶定位检测头**：FasterRCNN **二值检测**（num_classes=2，只标锚框不判类），
+  把「检测」与「分类」解耦，绕开检测 checkpoint 类别数漂移（8 vs 15 类）问题。
+- **端到端判类 pipeline**：检测 → 裁剪 → 嵌入 → kNN 判类，输出每框的皮损类别 + 置信度
+  + 可视化（框内标注类别）。
+- 均需 GPU 训练；`run_gpu.sh` 提供三步一键流程（检测头训练 + embedding 学习 + 推理）。
+- 本机内存不足（8GB 总 / 0.5GB 可用）无法训练，已做内存优化（crop memmap + linear probe）
+  并转 GPU 机器跑。
+
 ---
 
 ## 4. 核心发现汇总
@@ -169,8 +197,14 @@
 | `derm1m_diagnosis/lesion_signature.py` | 病灶签名 → 病种（规则/学习/融合/颜色消融） | ✅ |
 | `derm1m_diagnosis/concept_ontology.py` | Derm1M 概念瓶颈 + 本体树分类 | ✅ |
 | `derm1m_diagnosis/map_lesions.py` | 纯病灶标签 → ontology 映射（含 --color） | ✅ |
+| `derm1m_diagnosis/similarity_propagate.py` | unlabeled → ontology（特征距离传播） | ✅ |
 | `derm1m_diagnosis/dermlip.py` | DermLIP 零样本概念标注 | ⏳ 等权重 |
 | `derm1m_diagnosis/ontology_loader.py` | 官方 ontology.json 下载解析 | ⏳ 等网络 |
+| `derm1m_diagnosis/morphology_embedding.py` | 15 类形态 embedding 学习 | ⏳ 等 GPU |
+| `derm1m_diagnosis/lesion_detector.py` | 病灶定位检测头（二值） | ⏳ 等 GPU |
+| `derm1m_diagnosis/predict_lesions.py` | 检测→嵌入→判类端到端 | ⏳ 等 GPU |
+| `derm1m_diagnosis/run_gpu_experiment.py` | GPU 实验脚本（训练+分析+可视化） | ⏳ 等 GPU |
+| `run_gpu.sh` | GPU 三步一键流程 | ⏳ 等 GPU |
 | `panderm_integration/` | PanDerm ViT linear probe + 检测骨干 | ⏳ 等权重 |
 | `dermatology_detection/` `dermatology_classifier/` | 检测 + 整图分类（已有） | ⚠️ 检测需重训 |
 
