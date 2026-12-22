@@ -35,7 +35,7 @@ docker run --gpus all --shm-size=8g -d --name train04 \
     "$IMAGE" \
     bash -lc "command -v python >/dev/null 2>&1 || ln -s /usr/bin/python3 /usr/bin/python; \
               cd /workspace && \
-              bash run_gpu.sh --skip-install"
+              bash run_gpu.sh --predict --skip-install"
 
 echo ""
 echo "=== 结果 ==="

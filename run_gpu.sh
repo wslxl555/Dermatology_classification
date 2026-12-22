@@ -1,27 +1,29 @@
 #!/usr/bin/env bash
 # =============================================================================
-# GPU 机器上运行：病灶检测头训练 → 形态 embedding 学习 → 端到端判类推理
+# GPU 机器上运行：病灶检测头训练 → 形态 embedding 学习 → 深度病灶分类 → 端到端判类
 #
 # 需要上传到 GPU 机器的内容（保持目录结构）：
 #   - labeled/                                  病灶标注图片（LabelMe JSON + 图片）
 #   - dermatology_detection/data/label_mapping.py （解析 14 类标签用）
 #   - derm1m_diagnosis/  （morphology_embedding.py / run_gpu_experiment.py /
 #                          lesion_detector.py / lesion_detector_multiclass.py /
-#                          predict_lesions.py）
+#                          lesion_classifier.py / predict_lesions.py）
 #   - 本脚本 run_gpu.sh
 #
-# 主路线（二值检测定位 + embedding 判类）：
+# 主路线（二值检测定位 + 深度分类器判类）：
 #   [1] 训练病灶定位检测头（二值，只标锚框）         -> outputs/lesion_detector.pth
 #   [2] 学习 14 类皮损形态 embedding（微调 ResNet50） -> morph_embedder_gpu.pth / morph_embeddings_gpu.npz
-#   [3] 端到端推理：检测→裁剪→嵌入→判类（需测试图）
+#   [3] 深度病灶分类器（ResNet50+深头，class-balanced） -> outputs/lesion_classifier.pth
+#       （输出分频率类病灶名 F1）
+#   [4] 端到端推理：检测→裁剪→判类（默认深度分类器，需测试图）
 #
 # 对比路线（14 类检测头直接判类，病灶名+数量评估）：
 #   [对比] 训练 14 类检测头 -> outputs/lesion_detector_multiclass.pth
 #
 # 用法：
-#   bash run_gpu.sh                          # 主路线 [1]+[2]+[3]
+#   bash run_gpu.sh                          # 主路线 [1]+[2]+[3]+[4]
 #   bash run_gpu.sh --compare                # 主路线 + 对比路线（14 类检测头）
-#   bash run_gpu.sh --predict /path/img.jpg  # 只跑 [3] 推理（前两步产物已存在）
+#   bash run_gpu.sh --predict /path/img.jpg  # 只跑 [4] 推理（前几步产物已存在）
 # =============================================================================
 set -e
 
@@ -35,12 +37,16 @@ fi
 cd "$(dirname "$0")"
 
 echo ""
-echo "=== [1/3] 训练病灶定位检测头（二值，只标锚框）==="
+echo "=== [1/4] 训练病灶定位检测头（二值，只标锚框）==="
 python derm1m_diagnosis/lesion_detector.py --epochs 20 --batch_size 4
 
 echo ""
-echo "=== [2/3] 学习 14 类皮损形态 embedding（微调 ResNet50）==="
+echo "=== [2/4] 学习 14 类皮损形态 embedding（微调 ResNet50）==="
 python derm1m_diagnosis/run_gpu_experiment.py --epochs 20 --batch_size 64
+
+echo ""
+echo "=== [3/4] 深度病灶分类器（ResNet50 深头 + class-balanced）==="
+python derm1m_diagnosis/lesion_classifier.py --epochs 20 --batch_size 64
 
 if [ "$COMPARE" = "1" ]; then
   echo ""
@@ -49,18 +55,20 @@ if [ "$COMPARE" = "1" ]; then
 fi
 
 echo ""
-echo "=== [3/3] 端到端推理（检测→裁剪→嵌入→判类）==="
+echo "=== [4/4] 端到端推理（检测→裁剪→判类，默认深度分类器）==="
 if [ "${1:-}" = "--predict" ]; then
   shift
   if [ $# -gt 0 ]; then
-    python derm1m_diagnosis/predict_lesions.py "$@"
+    python derm1m_diagnosis/predict_lesions.py \
+      --classifier derm1m_diagnosis/outputs/lesion_classifier.pth "$@"
   else
-    python derm1m_diagnosis/predict_lesions.py --dir /labeled/predict/
+    python derm1m_diagnosis/predict_lesions.py \
+      --classifier derm1m_diagnosis/outputs/lesion_classifier.pth --dir /labeled/predict/
   fi
 else
   echo "跳过推理（未提供 --predict <图>）。手动运行："
-  echo "  python derm1m_diagnosis/predict_lesions.py --image /path/to/test.jpg"
-  echo "  python derm1m_diagnosis/predict_lesions.py --dir /path/to/images/ --out-json res.json"
+  echo "  python derm1m_diagnosis/predict_lesions.py --classifier outputs/lesion_classifier.pth --image /path/test.jpg"
+  echo "  # 或用 embedding+kNN 判类（不带 --classifier）"
 fi
 
 echo ""
@@ -69,10 +77,11 @@ echo "产物在 derm1m_diagnosis/outputs/ 下："
 echo "  lesion_detector.pth              病灶定位检测头（二值）"
 echo "  morph_embedder_gpu.pth           形态 encoder（crop→2048 维）"
 echo "  morph_embeddings_gpu.npz         14 类参考 embedding"
+echo "  lesion_classifier.pth            深度病灶分类器（判类依据）"
 echo "  morph_tsne.png / morph_report.txt"
 if [ "$COMPARE" = "1" ]; then
   echo "  lesion_detector_multiclass.pth   14 类检测头（对比路线）"
 fi
 echo "  predictions/                     端到端推理可视化"
 echo ""
-echo "提示：显存不足（OOM）时调小 batch_size（检测头默认 4，encoder 默认 64）。"
+echo "提示：显存不足（OOM）时调小 batch_size（检测头默认 4，encoder/分类器默认 64）。"
