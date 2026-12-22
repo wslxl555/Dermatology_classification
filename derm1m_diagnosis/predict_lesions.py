@@ -5,7 +5,7 @@
   1) 病灶定位检测头（lesion_detector.py 训练）检测出锚框
   2) 裁剪锚框区域，resize 224
   3) 形态 encoder（run_gpu_experiment.py 训练）把区域映射到 2048 维 embedding
-  4) 与参考 embedding（15 类病灶形态）做余弦 kNN，判断该区域皮损类别
+  4) 与参考 embedding（14 类病灶形态）做余弦 kNN，判断该区域皮损类别
 
 用法（需先有 detector + encoder + reference embedding 三个产物）:
     python derm1m_diagnosis/predict_lesions.py --image a.jpg

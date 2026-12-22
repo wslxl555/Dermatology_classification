@@ -1,12 +1,12 @@
 """
 训练病灶定位检测头（二值检测：病灶 vs 背景）。
 
-用 labeled 的 LabelMe 锚框标注训练一个 Faster R-CNN 检测器，只负责
-「检测出图像中病灶所在区域并用锚框标记」，不判断皮损类别（类别由
-形态 encoder 的 embedding 空间在后续步骤判断）。
+只负责「检测出图像中病灶所在区域并用锚框标记」，**不判断皮损类别**。
+皮损类别由形态 encoder 的 embedding 空间在后续步骤判断（见 predict_lesions.py）。
 
-与 dermatology_classifier/detector 的 10 类检测不同：这里 num_classes=2
-（背景 + 病灶），所有病灶框统一标记为前景类 1。
+与 14 类检测头（lesion_detector_multiclass.py，评估病灶名+数量）不同：
+这里 num_classes=2（背景 + 病灶），所有病灶框统一标记为前景类 1，训练更快、
+召回更稳，把「检测」与「分类」彻底解耦。
 
 用法（GPU 机器）:
     python derm1m_diagnosis/lesion_detector.py --epochs 20 --batch_size 4
@@ -25,6 +25,7 @@ import cv2
 import numpy as np
 import torch
 from torch.utils.data import DataLoader, Dataset
+from torchvision.models import ResNet50_Weights
 from torchvision.models.detection import fasterrcnn_resnet50_fpn_v2
 from torchvision.ops import box_iou
 from sklearn.model_selection import train_test_split
@@ -119,12 +120,7 @@ def collate_fn(batch):
 
 def build_detector(num_classes=2):
     return fasterrcnn_resnet50_fpn_v2(
-        weights_backbone=torchvision_weights(), num_classes=num_classes)
-
-
-def torchvision_weights():
-    from torchvision.models import ResNet50_Weights
-    return ResNet50_Weights.IMAGENET1K_V1
+        weights_backbone=ResNet50_Weights.IMAGENET1K_V1, num_classes=num_classes)
 
 
 def patient_split(samples, val_size, seed):
@@ -141,6 +137,7 @@ def patient_split(samples, val_size, seed):
 
 @torch.no_grad()
 def eval_detection(model, loader, device, score_thresh=0.05, iou_thresh=0.5):
+    """二值检测评估：GT 框被 IoU>阈值的预测命中的召回/精确率。"""
     model.eval()
     n_gt = n_pred = n_matched = 0
     for images, targets in loader:
@@ -173,7 +170,7 @@ def train_detector(labeled_root, device, epochs=20, batch_size=4, image_size=512
                    lr=1e-4, val_size=0.15, seed=42, ckpt_path=None):
     torch.manual_seed(seed)
     samples = scan_lesion_boxes(labeled_root)
-    print(f"扫描 {len(samples)} 张带标注图片")
+    print(f"扫描 {len(samples)} 张带标注图片（二值定位）")
     train, val = patient_split(samples, val_size, seed)
     print(f"train={len(train)}, val={len(val)}")
 
@@ -207,8 +204,7 @@ def train_detector(labeled_root, device, epochs=20, batch_size=4, image_size=512
             if ckpt_path:
                 Path(ckpt_path).parent.mkdir(parents=True, exist_ok=True)
                 torch.save({"model_state_dict": model.state_dict(),
-                            "image_size": image_size,
-                            "num_classes": 2}, ckpt_path)
+                            "image_size": image_size, "num_classes": 2}, ckpt_path)
                 print(f"  >> 已保存 (recall={recall:.4f})")
     if ckpt_path and not Path(ckpt_path).exists():
         torch.save({"model_state_dict": model.state_dict(),
@@ -218,7 +214,7 @@ def train_detector(labeled_root, device, epochs=20, batch_size=4, image_size=512
 
 
 class LesionDetector:
-    """加载检测头，对图像输出病灶锚框。"""
+    """加载二值定位检测头，对图像输出病灶锚框（不判类）。"""
 
     def __init__(self, checkpoint, device):
         self.device = device
@@ -243,7 +239,7 @@ class LesionDetector:
 
 
 def main():
-    ap = argparse.ArgumentParser(description="训练病灶定位检测头")
+    ap = argparse.ArgumentParser(description="训练病灶定位检测头（二值）")
     ap.add_argument("--labeled_root", type=str, default=str(_PROJECT_ROOT / "labeled"))
     ap.add_argument("--epochs", type=int, default=20)
     ap.add_argument("--batch_size", type=int, default=4)
@@ -256,7 +252,7 @@ def main():
     args = ap.parse_args()
 
     device = args.device or ("cuda" if torch.cuda.is_available() else "cpu")
-    print(f"训练病灶定位检测头（设备 {device}）")
+    print(f"训练病灶定位检测头（二值，设备 {device}）")
     train_detector(args.labeled_root, device, args.epochs, args.batch_size,
                    args.image_size, args.lr, ckpt_path=args.ckpt)
     print(f"\n检测头已保存: {args.ckpt}")

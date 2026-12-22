@@ -7,7 +7,7 @@
 #
 # 需要上传到 GPU 服务器的内容（保持目录结构）：
 #   - labeled/                                    病灶标注图片（LabelMe JSON + 图片）
-#   - dermatology_detection/data/label_mapping.py （解析 15 类标签用）
+#   - dermatology_detection/data/label_mapping.py （解析 14 类标签用）
 #   - derm1m_diagnosis/  （morphology_embedding.py / run_gpu_experiment.py /
 #                          lesion_detector.py / predict_lesions.py）
 #   - run_gpu.sh（项目根目录，容器内实际执行的三步流程）
@@ -18,7 +18,7 @@
 #
 # 容器内 run_gpu.sh 三步：
 #   [1] 病灶定位检测头训练      -> outputs/lesion_detector.pth
-#   [2] 15 类形态 embedding 学习 -> morph_embedder_gpu.pth / morph_embeddings_gpu.npz
+#   [2] 14 类形态 embedding 学习 -> morph_embedder_gpu.pth / morph_embeddings_gpu.npz
 #   [3] 端到端推理（检测→裁剪→嵌入→判类，需测试图）
 # =============================================================================
 set -e
@@ -38,11 +38,11 @@ docker run --gpus all --shm-size=8g -d --name train04 \
               bash run_gpu.sh --skip-install"
 
 echo ""
-echo "=== 完成 ==="
+echo "=== 结果 ==="
 echo "产物在 derm1m_diagnosis/outputs/ 下："
 echo "  lesion_detector.pth        病灶定位检测头"
 echo "  morph_embedder_gpu.pth     形态 encoder（crop→2048 维）"
-echo "  morph_embeddings_gpu.npz   15 类参考 embedding"
+echo "  morph_embeddings_gpu.npz   14 类参考 embedding"
 echo "  morph_tsne.png / morph_report.txt"
 echo "  predictions/               端到端推理可视化"
 echo ""

@@ -4,14 +4,14 @@
 #
 # 需要上传到 GPU 机器的内容（保持目录结构）：
 #   - labeled/                                  病灶标注图片（LabelMe JSON + 图片）
-#   - dermatology_detection/data/label_mapping.py （解析 15 类标签用）
+#   - dermatology_detection/data/label_mapping.py （解析 14 类标签用）
 #   - derm1m_diagnosis/  （morphology_embedding.py / run_gpu_experiment.py /
 #                          lesion_detector.py / predict_lesions.py）
 #   - 本脚本 run_gpu.sh
 #
 # 三步流程：
 #   [1] 训练病灶定位检测头（二值检测，只标锚框）      -> outputs/lesion_detector.pth
-#   [2] 学习 15 类皮损形态 embedding（微调 ResNet50）  -> morph_embedder_gpu.pth / morph_embeddings_gpu.npz
+#   [2] 学习 14 类皮损形态 embedding（微调 ResNet50）  -> morph_embedder_gpu.pth / morph_embeddings_gpu.npz
 #   [3] 端到端推理：检测→裁剪→嵌入→判类（需测试图）
 #
 # 用法：
@@ -46,7 +46,7 @@ echo ""
 echo "=== [3/3] 端到端推理（检测→裁剪→嵌入→判类）==="
 if [ "$1" = "--predict" ]; then
   shift
-  python derm1m_diagnosis/predict_lesions.py "$@"
+  python derm1m_diagnosis/predict_lesions.py --dir /labeled/predict/
 else
   echo "跳过推理（未提供 --predict <图>）。手动运行："
   echo "  python derm1m_diagnosis/predict_lesions.py --image /path/to/test.jpg"
