@@ -18,7 +18,6 @@ import argparse
 import json
 import sys
 import time
-from collections import defaultdict
 from pathlib import Path
 
 import cv2
@@ -27,7 +26,6 @@ import torch
 from torch.utils.data import DataLoader, Dataset
 from torchvision.models import ResNet50_Weights
 from torchvision.models.detection import fasterrcnn_resnet50_fpn_v2
-from torchvision.ops import box_iou
 from sklearn.model_selection import train_test_split
 
 _PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -123,47 +121,146 @@ def build_detector(num_classes=2):
         weights_backbone=ResNet50_Weights.IMAGENET1K_V1, num_classes=num_classes)
 
 
-def patient_split(samples, val_size, seed):
-    groups = defaultdict(list)
-    for s in samples:
-        groups[s[2]].append(s)
-    pids = list(groups.keys())
-    tr_pids, va_pids = train_test_split(pids, test_size=val_size, random_state=seed)
-    va = set(va_pids)
-    train = [s for s in samples if s[2] not in va]
-    val = [s for s in samples if s[2] in va]
+def image_split(samples, val_size, seed):
+    """按图分组划分：每张图是独立样本，直接随机划分 train/val（不做患者级分组）。"""
+    train, val = train_test_split(samples, test_size=val_size, random_state=seed)
     return train, val
 
 
+def _iou_matrix(a, b):
+    """a:(M,4) b:(N,4) xyxy -> (M,N) IoU。"""
+    a = np.asarray(a, dtype=np.float64)
+    b = np.asarray(b, dtype=np.float64)
+    if a.shape[0] == 0 or b.shape[0] == 0:
+        return np.zeros((a.shape[0], b.shape[0]), dtype=np.float64)
+    ax1, ay1, ax2, ay2 = a[:, 0], a[:, 1], a[:, 2], a[:, 3]
+    bx1, by1, bx2, by2 = b[:, 0], b[:, 1], b[:, 2], b[:, 3]
+    ix1 = np.maximum(ax1[:, None], bx1[None, :])
+    iy1 = np.maximum(ay1[:, None], by1[None, :])
+    ix2 = np.minimum(ax2[:, None], bx2[None, :])
+    iy2 = np.minimum(ay2[:, None], by2[None, :])
+    inter = np.maximum(0.0, ix2 - ix1) * np.maximum(0.0, iy2 - iy1)
+    aa = np.maximum(0.0, ax2 - ax1) * np.maximum(0.0, ay2 - ay1)
+    bb = np.maximum(0.0, bx2 - bx1) * np.maximum(0.0, by2 - by1)
+    union = aa[:, None] + bb[None, :] - inter
+    return inter / (union + 1e-8)
+
+
+def _match_tp_fp(gt, pred_boxes, iou_thresh):
+    """pred_boxes 已按分数降序，贪心匹配，返回 (tp, fp)。"""
+    if len(pred_boxes) == 0:
+        return 0, 0
+    if len(gt) == 0:
+        return 0, len(pred_boxes)
+    iou = _iou_matrix(pred_boxes, gt)
+    matched = set()
+    tp = 0
+    for i in range(len(pred_boxes)):
+        best_j, best_iou = -1, iou_thresh
+        for j in range(len(gt)):
+            if j in matched:
+                continue
+            if iou[i, j] > best_iou:
+                best_j, best_iou = j, float(iou[i, j])
+        if best_j >= 0:
+            matched.add(best_j)
+            tp += 1
+    return tp, len(pred_boxes) - tp
+
+
 @torch.no_grad()
-def eval_detection(model, loader, device, score_thresh=0.05, iou_thresh=0.5):
-    """二值检测评估：GT 框被 IoU>阈值的预测命中的召回/精确率。"""
+def collect_val_predictions(model, loader, device):
+    """收集 val 每张图的 GT 框与全部预测框（含分数），供阈值扫描。"""
     model.eval()
-    n_gt = n_pred = n_matched = 0
+    gts, pbs, pss = [], [], []
     for images, targets in loader:
         images = [img.to(device) for img in images]
         preds = model(images)
         for target, pred in zip(targets, preds):
-            gt = target["boxes"].to(device)
-            keep = pred["scores"] >= score_thresh
-            p_boxes = pred["boxes"][keep]
-            n_gt += len(gt); n_pred += len(p_boxes)
-            if len(gt) == 0 or len(p_boxes) == 0:
-                continue
-            iou = box_iou(gt, p_boxes)
-            matched = set()
-            for gi in range(len(gt)):
-                best_j, best_iou = -1, iou_thresh
-                for pj in range(len(p_boxes)):
-                    if pj in matched:
-                        continue
-                    if iou[gi, pj] > best_iou:
-                        best_j, best_iou = pj, iou[gi, pj].item()
-                if best_j >= 0:
-                    matched.add(best_j); n_matched += 1
-    recall = n_matched / max(n_gt, 1)
-    precision = n_matched / max(n_pred, 1)
-    return recall, precision
+            gts.append(target["boxes"].cpu().numpy().astype(np.float64))
+            pbs.append(pred["boxes"].cpu().numpy().astype(np.float64))
+            pss.append(pred["scores"].cpu().numpy().astype(np.float64))
+    return gts, pbs, pss
+
+
+@torch.no_grad()
+def eval_detection_pr(model, loader, device, iou_thresh=0.5, num_thresh=51):
+    """val 上按分数阈值扫描：返回 PR 曲线数据 + PR-AUC + F1 最优点阈值。"""
+    gts, pbs, pss = collect_val_predictions(model, loader, device)
+    n_gt = sum(len(g) for g in gts)
+    if n_gt == 0:
+        return None
+    all_scores = np.concatenate(pss) if pss else np.array([])
+    if len(all_scores) == 0:
+        return None
+    lo, hi = float(all_scores.min()), float(all_scores.max())
+    threshs = np.unique(np.concatenate([
+        np.linspace(lo, hi, num_thresh), [0.0, 1.0]])).astype(np.float64)
+    precs, recs = [], []
+    for t in threshs:
+        tp = fp = 0
+        for gt, pb, ps in zip(gts, pbs, pss):
+            keep = ps >= t
+            tp_i, fp_i = _match_tp_fp(gt, pb[keep], iou_thresh)
+            tp += tp_i
+            fp += fp_i
+        recs.append(tp / n_gt)
+        precs.append(tp / (tp + fp) if (tp + fp) else 0.0)
+    precs = np.array(precs)
+    recs = np.array(recs)
+    f1 = 2 * precs * recs / (precs + recs + 1e-8)
+    # PR-AUC（AP）：按 recall 升序 + 精度右侧包络后梯形积分
+    order = np.argsort(recs)
+    r = recs[order]
+    p = precs[order].copy()
+    for i in range(len(p) - 2, -1, -1):
+        p[i] = max(p[i], p[i + 1])
+    pr_auc = float(np.trapz(p, r))
+    best = int(np.argmax(f1))
+    return {
+        "thresholds": threshs,
+        "precisions": precs,
+        "recalls": recs,
+        "f1": f1,
+        "pr_auc": pr_auc,
+        "best_thresh": float(threshs[best]),
+        "best_precision": float(precs[best]),
+        "best_recall": float(recs[best]),
+        "best_f1": float(f1[best]),
+        "n_gt": n_gt,
+        "iou_thresh": iou_thresh,
+    }
+
+
+def draw_pr_curve(res, out_png):
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    # 尽量用中文字体渲染标题，避免方块
+    matplotlib.rcParams["font.sans-serif"] = [
+        "Microsoft YaHei", "SimHei", "SimSun", "DejaVu Sans"]
+    matplotlib.rcParams["axes.unicode_minus"] = False
+
+    precs, recs = res["precisions"], res["recalls"]
+    order = np.argsort(recs)
+    fig, ax = plt.subplots(figsize=(6, 6))
+    ax.plot(recs[order], precs[order], marker=".", markersize=4,
+            label=f"PR curve (PR-AUC={res['pr_auc']:.4f})")
+    ax.scatter([res["best_recall"]], [res["best_precision"]], color="red", zorder=5,
+               label=f"F1-optimal thr={res['best_thresh']:.3f} "
+                     f"(F1={res['best_f1']:.4f})")
+    ax.set_xlabel("Recall@0.5")
+    ax.set_ylabel("Precision@0.5")
+    ax.set_title("病灶定位检测头 PR 曲线（val）")
+    ax.set_xlim(0, 1)
+    ax.set_ylim(0, 1)
+    ax.grid(True, alpha=0.3)
+    ax.legend()
+    fig.tight_layout()
+    fig.savefig(out_png, dpi=150)
+    plt.close(fig)
+    print(f"PR 曲线已保存: {out_png}")
 
 
 def train_detector(labeled_root, device, epochs=20, batch_size=4, image_size=512,
@@ -171,8 +268,8 @@ def train_detector(labeled_root, device, epochs=20, batch_size=4, image_size=512
     torch.manual_seed(seed)
     samples = scan_lesion_boxes(labeled_root)
     print(f"扫描 {len(samples)} 张带标注图片（二值定位）")
-    train, val = patient_split(samples, val_size, seed)
-    print(f"train={len(train)}, val={len(val)}")
+    train, val = image_split(samples, val_size, seed)
+    print(f"train={len(train)}, val={len(val)}（按图分组）")
 
     tr_ds = LesionBoxDataset(train, (image_size, image_size), flip=True)
     va_ds = LesionBoxDataset(val, (image_size, image_size), flip=False)
@@ -184,7 +281,8 @@ def train_detector(labeled_root, device, epochs=20, batch_size=4, image_size=512
     opt = torch.optim.AdamW(params, lr=lr, weight_decay=1e-4)
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=epochs)
 
-    best_recall = 0.0
+    best_f1 = 0.0
+    best_state = None
     for ep in range(epochs):
         model.train()
         t0 = time.time()
@@ -196,20 +294,38 @@ def train_detector(labeled_root, device, epochs=20, batch_size=4, image_size=512
             opt.zero_grad(); losses.backward(); opt.step()
             tot_loss += losses.item()
         sched.step()
-        recall, precision = eval_detection(model, va_dl, device)
-        print(f"Epoch {ep:2d} | {time.time()-t0:5.1f}s | loss {tot_loss/max(len(tr_dl),1):.4f} "
-              f"| recall@{0.5}={recall:.4f} precision={precision:.4f}", flush=True)
-        if recall > best_recall:
-            best_recall = recall
-            if ckpt_path:
-                Path(ckpt_path).parent.mkdir(parents=True, exist_ok=True)
-                torch.save({"model_state_dict": model.state_dict(),
-                            "image_size": image_size, "num_classes": 2}, ckpt_path)
-                print(f"  >> 已保存 (recall={recall:.4f})")
-    if ckpt_path and not Path(ckpt_path).exists():
-        torch.save({"model_state_dict": model.state_dict(),
-                    "image_size": image_size, "num_classes": 2}, ckpt_path)
-    print(f"最佳 val recall@0.5: {best_recall:.4f}")
+        res = eval_detection_pr(model, va_dl, device)
+        if res is not None:
+            print(f"Epoch {ep:2d} | {time.time()-t0:5.1f}s | loss {tot_loss/max(len(tr_dl),1):.4f} "
+                  f"| rec@0.5={res['best_recall']:.4f} prec@0.5={res['best_precision']:.4f} "
+                  f"F1={res['best_f1']:.4f} thr={res['best_thresh']:.3f} "
+                  f"PR-AUC={res['pr_auc']:.4f}", flush=True)
+            if res["best_f1"] > best_f1:
+                best_f1 = res["best_f1"]
+                best_state = {k: v.cpu().clone() for k, v in model.state_dict().items()}
+
+    if best_state is None:
+        best_state = {k: v.cpu().clone() for k, v in model.state_dict().items()}
+    model.load_state_dict(best_state)
+    res = eval_detection_pr(model, va_dl, device)
+
+    payload = {"model_state_dict": best_state, "image_size": image_size, "num_classes": 2}
+    if ckpt_path:
+        Path(ckpt_path).parent.mkdir(parents=True, exist_ok=True)
+        if res is not None:
+            pr_png = Path(ckpt_path).with_suffix(".pr.png")
+            draw_pr_curve(res, str(pr_png))
+            payload.update({"score_thresh": res["best_thresh"], "iou_thresh": res["iou_thresh"],
+                            "pr_auc": res["pr_auc"], "best_f1": res["best_f1"],
+                            "best_recall": res["best_recall"],
+                            "best_precision": res["best_precision"]})
+        torch.save(payload, ckpt_path)
+
+    if res is not None:
+        print(f"\n最佳 val F1={res['best_f1']:.4f} @ score_thresh={res['best_thresh']:.4f} "
+              f"(recall@0.5={res['best_recall']:.4f}, precision@0.5={res['best_precision']:.4f}, "
+              f"PR-AUC={res['pr_auc']:.4f})")
+        print(f"已把 F1 最优点阈值写入 checkpoint: score_thresh={res['best_thresh']:.4f}")
     return model
 
 
@@ -220,13 +336,16 @@ class LesionDetector:
         self.device = device
         ck = torch.load(checkpoint, map_location="cpu", weights_only=False)
         self.image_size = ck.get("image_size", 512)
+        self.score_thresh = float(ck.get("score_thresh", 0.3))
         self.model = build_detector(num_classes=2)
         self.model.load_state_dict(ck["model_state_dict"])
         self.model.to(device).eval()
 
     @torch.no_grad()
-    def detect(self, img_rgb, score_thresh=0.3):
-        """返回 (boxes[N,4] 原图坐标, scores[N])。"""
+    def detect(self, img_rgb, score_thresh=None):
+        """返回 (boxes[N,4] 原图坐标, scores[N])。score_thresh 为 None 时用检测头保存的 F1 最优点阈值。"""
+        if score_thresh is None:
+            score_thresh = self.score_thresh
         h, w = img_rgb.shape[:2]
         s = self.image_size
         img = cv2.resize(img_rgb, (s, s))

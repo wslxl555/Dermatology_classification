@@ -111,7 +111,7 @@ def classify_knn(embs, ref_emb, ref_labels, k=5):
     return np.array(preds), np.array(confs, dtype=np.float32)
 
 
-def predict_image(image_path, detector, device, score_thresh=0.3,
+def predict_image(image_path, detector, device, score_thresh=None,
                   classifier=None, encoder=None, ref_emb=None, ref_labels=None, k=5):
     """对一张图端到端：检测 → 裁剪 → 判类（classifier 或 embedding+kNN）。"""
     img = cv2.imdecode(np.fromfile(str(image_path), dtype=np.uint8), cv2.IMREAD_COLOR)
@@ -171,7 +171,8 @@ def main():
                     help="深度分类器 checkpoint（提供则用它判类，否则用 embedding+kNN）")
     ap.add_argument("--encoder", type=str, default=str(OUT_DIR / "morph_embedder_gpu.pth"))
     ap.add_argument("--reference", type=str, default=str(OUT_DIR / "morph_embeddings_gpu.npz"))
-    ap.add_argument("--score_thresh", type=float, default=0.3)
+    ap.add_argument("--score_thresh", type=float, default=None,
+                    help="检测分数阈值（默认用检测头 checkpoint 里保存的 F1 最优点阈值）")
     ap.add_argument("--k", type=int, default=5)
     ap.add_argument("--out-json", type=str, default=None)
     ap.add_argument("--out-dir", type=str, default=str(OUT_DIR / "predictions"))
