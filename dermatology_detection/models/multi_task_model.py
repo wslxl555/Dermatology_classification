@@ -35,9 +35,11 @@ class MultiTaskEczemaModel(nn.Module):
         detection_enabled: bool = MODEL_CONFIG["detection_enabled"],
         offline: bool = False,
         detection_head: str = MODEL_CONFIG["detection_head"],
+        use_count_head: bool = False,
     ):
         super().__init__()
         self.detection_enabled = detection_enabled
+        self.use_count_head = use_count_head
 
         # 1) 构建骨干网络，用于提取多尺度图像特征。
         #    对于 ConvNeXt / Swin / ResNet 等主干，返回的特征图通常包含多层 stage。
@@ -91,6 +93,17 @@ class MultiTaskEczemaModel(nn.Module):
             num_classes=num_disease_classes,
         )
 
+        # 5) 计数回归头：从全局特征直接回归整图病灶总数，与检测计数调和。
+        #    默认关闭，避免影响旧 checkpoint 的 strict 加载；定位流程显式开启。
+        if use_count_head:
+            self.count_head = nn.Sequential(
+                nn.Linear(self.global_feat_dim, 256),
+                nn.ReLU(),
+                nn.Linear(256, 1),
+            )
+        else:
+            self.count_head = None
+
     def forward(self, images: torch.Tensor, targets: list[dict] = None) -> dict:
         """
         前向传播。
@@ -143,10 +156,16 @@ class MultiTaskEczemaModel(nn.Module):
         disease_logits = self.disease_classifier(fused_features)
         global_logits = self.global_classifier(global_pooled)
 
+        # 计数回归：全局特征 → 整图病灶总数（标量）。
+        count_pred = (
+            self.count_head(global_pooled).squeeze(1) if self.count_head is not None else None
+        )
+
         result = {
             "disease_logits": disease_logits,
             "global_logits": global_logits,
             "detection": detection_output,
+            "count_pred": count_pred,
         }
 
         if targets is not None:
@@ -154,6 +173,20 @@ class MultiTaskEczemaModel(nn.Module):
             # 检测损失
             if "losses" in detection_output:
                 losses.update(detection_output["losses"])
+
+            # 计数回归损失 + 与检测软计数的调和损失
+            if self.count_head is not None:
+                gt_count = torch.tensor(
+                    [len(t.get("boxes", [])) for t in targets],
+                    dtype=torch.float32, device=count_pred.device,
+                )
+                losses["loss_count"] = F.smooth_l1_loss(count_pred, gt_count)
+                if "soft_count" in detection_output:
+                    losses["loss_count_consist"] = F.smooth_l1_loss(
+                        count_pred, detection_output["soft_count"])
+                else:
+                    losses["loss_count_consist"] = torch.tensor(
+                        0.0, device=count_pred.device)
 
             # 疾病分类损失（在 trainer 中计算）
             result["losses"] = losses
@@ -198,12 +231,14 @@ def build_model(
     detection_head: str = MODEL_CONFIG["detection_head"],
     num_disease_classes: int = NUM_DISEASE_CLASSES,
     num_lesion_classes: int = NUM_LESION_CLASSES,
+    use_count_head: bool = False,
 ) -> MultiTaskEczemaModel:
     """
     构建完整多任务模型的工厂函数。
 
     num_disease_classes / num_lesion_classes 允许与 checkpoint 实际类别数对齐，
     避免 config 类别数更新后与旧 checkpoint 不匹配导致加载失败。
+    use_count_head=True 时额外构建计数回归头（病灶总数回归，与检测计数调和）。
     """
     return MultiTaskEczemaModel(
         backbone_name=backbone_name,
@@ -213,4 +248,5 @@ def build_model(
         detection_head=detection_head,
         num_disease_classes=num_disease_classes,
         num_lesion_classes=num_lesion_classes,
+        use_count_head=use_count_head,
     )

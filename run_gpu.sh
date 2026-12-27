@@ -27,14 +27,56 @@
 # =============================================================================
 set -e
 
-# 解析 --compare（额外跑 14 类检测头对比路线）
+# 解析参数：--compare（额外跑 14 类检测头）/ --predict [图]（只跑推理）/ --skip-install
 COMPARE=0
-if [ "${1:-}" = "--compare" ]; then
-  COMPARE=1
-  shift
-fi
+PREDICT=0
+PREDICT_PATH=""
+SKIP_INSTALL=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --compare)
+      COMPARE=1
+      shift
+      ;;
+    --skip-install)
+      SKIP_INSTALL=1
+      shift
+      ;;
+    --predict)
+      PREDICT=1
+      shift
+      # 下一个非选项参数作为输入图片
+      if [ $# -gt 0 ] && [ "${1#-}" = "$1" ]; then
+        PREDICT_PATH="$1"
+        shift
+      fi
+      ;;
+    *)
+      echo "未知参数: $1" >&2
+      echo "用法: bash run_gpu.sh [--compare] [--predict /path/img.jpg] [--skip-install]" >&2
+      exit 2
+      ;;
+  esac
+done
 
 cd "$(dirname "$0")"
+
+# 只跑推理模式（--predict）：跳过 [1][2][3] 训练，直接用已有 checkpoint
+if [ "$PREDICT" = "1" ]; then
+  echo ""
+  echo "=== [4/4] 端到端推理（检测→裁剪→判类，默认深度分类器）==="
+  if [ -n "$PREDICT_PATH" ]; then
+    python derm1m_diagnosis/predict_lesions.py \
+      --classifier derm1m_diagnosis/outputs/lesion_classifier.pth --image "$PREDICT_PATH"
+  else
+    python derm1m_diagnosis/predict_lesions.py \
+      --classifier derm1m_diagnosis/outputs/lesion_classifier.pth --dir labeled/predict/
+  fi
+  echo ""
+  echo "=== 完成 ==="
+  echo "可视化输出在 derm1m_diagnosis/outputs/predictions/"
+  exit 0
+fi
 
 echo ""
 echo "=== [1/4] 训练病灶定位检测头（二值，只标锚框）==="
@@ -56,20 +98,9 @@ fi
 
 echo ""
 echo "=== [4/4] 端到端推理（检测→裁剪→判类，默认深度分类器）==="
-if [ "${1:-}" = "--predict" ]; then
-  shift
-  if [ $# -gt 0 ]; then
-    python derm1m_diagnosis/predict_lesions.py \
-      --classifier derm1m_diagnosis/outputs/lesion_classifier.pth "$@"
-  else
-    python derm1m_diagnosis/predict_lesions.py \
-      --classifier derm1m_diagnosis/outputs/lesion_classifier.pth --dir /labeled/predict/
-  fi
-else
-  echo "跳过推理（未提供 --predict <图>）。手动运行："
-  echo "  python derm1m_diagnosis/predict_lesions.py --classifier outputs/lesion_classifier.pth --image /path/test.jpg"
-  echo "  # 或用 embedding+kNN 判类（不带 --classifier）"
-fi
+echo "跳过推理（未提供 --predict <图>）。手动运行："
+echo "  python derm1m_diagnosis/predict_lesions.py --classifier derm1m_diagnosis/outputs/lesion_classifier.pth --image /path/test.jpg"
+echo "  # 或用 embedding+kNN 判类（不带 --classifier）"
 
 echo ""
 echo "=== 完成 ==="

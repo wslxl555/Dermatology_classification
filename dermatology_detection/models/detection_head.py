@@ -209,7 +209,21 @@ class LesionDetectionHead(nn.Module):
             all_cls_logits, all_bbox_preds, all_centerness,
             fpn_feats, images, targets,
         )
-        return {"losses": losses}
+
+        # 软计数（可微）：sum over 位置 sqrt(max_cls_prob * centerness)，
+        # 与推理时的 score 公式一致，作为计数回归头的「调和」目标。
+        soft_counts = []
+        for b in range(B):
+            sc = torch.zeros((), device=device)
+            for li in range(len(fpn_feats)):
+                cls_prob = all_cls_logits[li][b].sigmoid()          # [C,H,W]
+                ctr = all_centerness[li][b].sigmoid()               # [1,H,W]
+                score_map = (cls_prob.max(dim=0)[0] * ctr.squeeze(0)).sqrt()  # [H,W]
+                sc = sc + score_map.sum()
+            soft_counts.append(sc)
+        soft_counts = torch.stack(soft_counts)  # [B]
+
+        return {"losses": losses, "soft_count": soft_counts}
 
     # ------------------------------------------------------------------
     # 推理前向传播
