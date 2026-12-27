@@ -235,9 +235,13 @@ def eval_detection_pr(model, loader, device, iou_thresh=0.5, num_thresh=51):
     gts, pbs, pss = collect_val_predictions(model, loader, device)
     n_gt = sum(len(g) for g in gts)
     if n_gt == 0:
+        print("[warn] eval_detection_pr 返回 None：val 上 GT 框总数为 0（检查标注或 train/val 划分）",
+              flush=True)
         return None
     all_scores = np.concatenate(pss) if pss else np.array([])
     if len(all_scores) == 0:
+        print("[warn] eval_detection_pr 返回 None：模型在 val 上 0 个预测框"
+              "（score>=0.05 全空，检查权重是否 NaN / 分数是否过低）", flush=True)
         return None
     lo, hi = float(all_scores.min()), float(all_scores.max())
     threshs = np.unique(np.concatenate([
@@ -370,14 +374,22 @@ def train_detector(labeled_root, device, epochs=20, batch_size=4, image_size=512
         for images, targets in tr_dl:
             images = images.to(device)
             targets = [{k: v.to(device) for k, v in t.items()} for t in targets]
+            opt.zero_grad()
             losses = sum(model(images, targets)["losses"].values())
-            opt.zero_grad(); losses.backward(); opt.step()
+            if not torch.isfinite(losses):
+                print(f"[NaN/Inf] epoch {ep} loss 非有限 ({losses.item():.4f})，跳过本次更新",
+                      flush=True)
+                continue
+            losses.backward()
+            opt.step()
             tot_loss += losses.item()
         sched.step()
+
+        avg_loss = tot_loss / max(len(tr_dl), 1)
         res = eval_detection_pr(model, va_dl, device)
         if res is not None:
             cnt = eval_count(model, va_dl, device)
-            print(f"Epoch {ep:2d} | {time.time()-t0:5.1f}s | loss {tot_loss/max(len(tr_dl),1):.4f} "
+            print(f"Epoch {ep:2d} | {time.time()-t0:5.1f}s | loss {avg_loss:.4f} "
                   f"| rec@0.5={res['best_recall']:.4f} prec@0.5={res['best_precision']:.4f} "
                   f"F1={res['best_f1']:.4f} thr={res['best_thresh']:.3f} "
                   f"PR-AUC={res['pr_auc']:.4f} "
@@ -386,6 +398,9 @@ def train_detector(labeled_root, device, epochs=20, batch_size=4, image_size=512
             if res["best_f1"] > best_f1:
                 best_f1 = res["best_f1"]
                 best_state = {k: v.cpu().clone() for k, v in model.state_dict().items()}
+        else:
+            print(f"Epoch {ep:2d} | {time.time()-t0:5.1f}s | loss {avg_loss:.4f} "
+                  f"| [warn] 检测评估返回 None（详见 eval_detection_pr 告警）", flush=True)
 
     if best_state is None:
         best_state = {k: v.cpu().clone() for k, v in model.state_dict().items()}

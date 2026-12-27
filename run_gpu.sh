@@ -102,7 +102,8 @@ fi
 
 echo ""
 echo "=== [4/4] 端到端推理（检测→裁剪→判类，默认深度分类器）==="
-echo "跳过推理（未提供 --predict <图>）。手动运行："
+python derm1m_diagnosis/predict_lesions.py --classifier derm1m_diagnosis/outputs/lesion_classifier.pth --dir labeled/predict/
+echo "推理（提供 --predict <图>）。手动运行："
 echo "  python derm1m_diagnosis/predict_lesions.py --classifier derm1m_diagnosis/outputs/lesion_classifier.pth --image /path/test.jpg"
 echo "  # 或用 embedding+kNN 判类（不带 --classifier）"
 
