@@ -25,7 +25,7 @@ from pathlib import Path
 import numpy as np
 import torch
 import torch.nn as nn
-from torch.utils.data import DataLoader
+from torch.utils.data import DataLoader, Dataset
 from torchvision.models import ResNet50_Weights, resnet50
 from sklearn.metrics import f1_score, precision_recall_fscore_support
 from sklearn.model_selection import train_test_split
@@ -36,6 +36,7 @@ if str(_PROJECT_ROOT) not in sys.path:
 
 from derm1m_diagnosis.morphology_embedding import (            # noqa: E402
     load_or_extract, CropDataset, _collate, LESION_ZH,
+    extract_crop_sizes, SIZE_FEAT_DIM,
 )
 
 IMG_SIZE = 224
@@ -69,18 +70,55 @@ class DeepHead(nn.Module):
 
 
 class LesionClassifierModel(nn.Module):
-    def __init__(self, num_classes, hidden_dims=(1024, 512), dropout=0.3):
+    def __init__(self, num_classes, size_dim=SIZE_FEAT_DIM, hidden_dims=(1024, 512), dropout=0.3):
         super().__init__()
         self.backbone = resnet50(weights=ResNet50_Weights.IMAGENET1K_V1)
         self.feat_dim = 2048
+        self.size_dim = size_dim
         self.backbone.fc = nn.Identity()
-        self.head = DeepHead(self.feat_dim, num_classes, hidden_dims, dropout)
+        # 框尺寸显式特征（log1p 宽高 + 占图比例）拼到 pooling 向量后
+        self.head = DeepHead(self.feat_dim + size_dim, num_classes, hidden_dims, dropout)
 
     def forward(self, x):
         return self.backbone(x)
 
-    def classify(self, x):
-        return self.head(self.forward(x))
+    def classify(self, x, size_feats=None):
+        f = self.forward(x)  # [B, 2048]
+        if size_feats is None:
+            size_feats = torch.zeros(x.shape[0], self.size_dim, device=x.device, dtype=x.dtype)
+        return self.head(torch.cat([f, size_feats], dim=1))
+
+
+class CropSizeDataset(Dataset):
+    """在 CropDataset 基础上，额外返回每个 crop 的框尺寸特征。"""
+
+    def __init__(self, crops, sizes, labels, indices=None, train=True):
+        self.crops = crops
+        self.sizes = sizes
+        self.labels = labels
+        self.indices = indices
+        self.train = train
+
+    def __len__(self):
+        return len(self.indices) if self.indices is not None else len(self.crops)
+
+    def __getitem__(self, i):
+        idx = self.indices[i] if self.indices is not None else i
+        img = self.crops[idx]  # uint8 (224,224,3)
+        x = torch.from_numpy(img.astype(np.float32) / 255.0).permute(2, 0, 1)
+        if self.train and np.random.rand() < 0.5:
+            x = torch.flip(x, dims=[2])
+        x = (x - torch.tensor([0.485, 0.456, 0.406]).view(3, 1, 1)) / \
+            torch.tensor([0.228, 0.224, 0.225]).view(3, 1, 1)
+        size = torch.from_numpy(self.sizes[idx].astype(np.float32))
+        return x, size, self.labels[idx]
+
+
+def _collate_size(batch):
+    imgs = torch.stack([b[0] for b in batch])
+    sizes = torch.stack([b[1] for b in batch])
+    labs = torch.tensor([b[2] for b in batch], dtype=torch.long)
+    return imgs, sizes, labs
 
 
 def patient_indices_split(patients, labels, val_size, seed):
@@ -96,17 +134,17 @@ def patient_indices_split(patients, labels, val_size, seed):
     return tr_idx, va_idx
 
 
-def train(crops, labels, patients, class_names, device, epochs=20, batch_size=64,
+def train(crops, labels, patients, class_names, sizes, device, epochs=20, batch_size=64,
           lr_head=1e-3, lr_backbone=1e-4, val_size=0.15, seed=42, ckpt_path=None):
     torch.manual_seed(seed); np.random.seed(seed)
     num_classes = len(class_names)
     tr_idx, va_idx = patient_indices_split(patients, labels, val_size, seed)
     print(f"train {len(tr_idx)} crop / val {len(va_idx)} crop（患者级划分）")
 
-    tr_ds = CropDataset(crops, labels, tr_idx, train=True)
-    va_ds = CropDataset(crops, labels, va_idx, train=False)
-    tr_dl = DataLoader(tr_ds, batch_size=batch_size, shuffle=True, collate_fn=_collate)
-    va_dl = DataLoader(va_ds, batch_size=batch_size, shuffle=False, collate_fn=_collate)
+    tr_ds = CropSizeDataset(crops, sizes, labels, tr_idx, train=True)
+    va_ds = CropSizeDataset(crops, sizes, labels, va_idx, train=False)
+    tr_dl = DataLoader(tr_ds, batch_size=batch_size, shuffle=True, collate_fn=_collate_size)
+    va_dl = DataLoader(va_ds, batch_size=batch_size, shuffle=False, collate_fn=_collate_size)
 
     model = LesionClassifierModel(num_classes).to(device)
     opt = torch.optim.AdamW([
@@ -125,18 +163,18 @@ def train(crops, labels, patients, class_names, device, epochs=20, batch_size=64
     best = 0.0
     for ep in range(epochs):
         model.train()
-        for x, y in tr_dl:
-            x, y = x.to(device), y.to(device)
+        for x, sz, y in tr_dl:
+            x, y, sz = x.to(device), y.to(device), sz.to(device)
             opt.zero_grad()
-            loss = crit(model.classify(x), y)
+            loss = crit(model.classify(x, sz), y)
             loss.backward(); opt.step()
         sched.step()
         model.eval()
         corr = tot = 0
         with torch.no_grad():
-            for x, y in va_dl:
-                x, y = x.to(device), y.to(device)
-                corr += (model.classify(x).argmax(1) == y).sum().item()
+            for x, sz, y in va_dl:
+                x, y, sz = x.to(device), y.to(device), sz.to(device)
+                corr += (model.classify(x, sz).argmax(1) == y).sum().item()
                 tot += y.numel()
         acc = corr / tot
         if acc > best:
@@ -144,30 +182,31 @@ def train(crops, labels, patients, class_names, device, epochs=20, batch_size=64
             if ckpt_path:
                 Path(ckpt_path).parent.mkdir(parents=True, exist_ok=True)
                 torch.save({"model_state_dict": model.state_dict(),
-                            "class_names": class_names, "feat_dim": model.feat_dim},
-                           ckpt_path)
+                            "class_names": class_names, "feat_dim": model.feat_dim,
+                            "size_dim": model.size_dim}, ckpt_path)
         print(f"Epoch {ep:2d} | Val Acc {acc:.4f}", flush=True)
 
     if ckpt_path and not Path(ckpt_path).exists():
         torch.save({"model_state_dict": model.state_dict(),
-                    "class_names": class_names, "feat_dim": model.feat_dim}, ckpt_path)
+                    "class_names": class_names, "feat_dim": model.feat_dim,
+                    "size_dim": model.size_dim}, ckpt_path)
     return model, va_idx
 
 
 @torch.no_grad()
-def predict(model, crops, idx_list, device, batch_size=128):
+def predict(model, crops, sizes, idx_list, device, batch_size=128):
     model.eval()
     preds = []
-    ds = CropDataset(crops, np.zeros(len(crops), np.int64), idx_list, train=False)
-    dl = DataLoader(ds, batch_size=batch_size, shuffle=False, collate_fn=_collate)
-    for x, _ in dl:
-        preds.append(model.classify(x.to(device)).argmax(1).cpu().numpy())
+    ds = CropSizeDataset(crops, sizes, np.zeros(len(crops), np.int64), idx_list, train=False)
+    dl = DataLoader(ds, batch_size=batch_size, shuffle=False, collate_fn=_collate_size)
+    for x, sz, _ in dl:
+        preds.append(model.classify(x.to(device), sz.to(device)).argmax(1).cpu().numpy())
     return np.concatenate(preds)
 
 
-def evaluate_by_freq(model, crops, labels, patients, class_names, va_idx, device):
+def evaluate_by_freq(model, crops, labels, patients, class_names, sizes, va_idx, device):
     """分频率类病灶名 F1 评估。"""
-    preds = predict(model, crops, va_idx, device)
+    preds = predict(model, crops, sizes, va_idx, device)
     y_true = np.array([int(labels[i]) for i in va_idx])
 
     # 每类 F1
@@ -220,11 +259,13 @@ def main():
 
     crops, labels, patients, class_names = load_or_extract(
         args.labeled_root, args.min_size, args.cache_dir)
-    print(f"crops {crops.shape}，{len(class_names)} 类，{len(set(patients))} 患者")
+    sizes = extract_crop_sizes(args.labeled_root, args.min_size)
+    assert len(sizes) == len(crops), (len(sizes), len(crops))
+    print(f"crops {crops.shape}，框尺寸特征 {sizes.shape}，{len(class_names)} 类，{len(set(patients))} 患者")
 
-    model, va_idx = train(crops, labels, patients, class_names, device,
+    model, va_idx = train(crops, labels, patients, class_names, sizes, device,
                           args.epochs, args.batch_size, ckpt_path=args.ckpt)
-    evaluate_by_freq(model, crops, labels, patients, class_names, va_idx, device)
+    evaluate_by_freq(model, crops, labels, patients, class_names, sizes, va_idx, device)
     print(f"\n分类器已保存: {args.ckpt}")
 
 

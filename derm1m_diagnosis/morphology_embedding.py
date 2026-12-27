@@ -57,6 +57,27 @@ PRIORITY = ["bulla", "pustule", "vesicle", "lichenification", "scale", "erosion"
             "fissure", "excoriation", "crust", "papule", "plaque",
             "patch", "macule", "scar"]
 
+# 框尺寸显式特征维度：log1p(w), log1p(h), w/img_w, h/img_h
+SIZE_FEAT_DIM = 4
+
+
+def box_size_features(boxes_xyxy, img_w, img_h):
+    """框的显式尺寸特征 [N,4]：绝对宽高(log) + 占图比例。
+
+    供分类器与 crop 的 pooling 向量拼接，显式编码「大小」这一形态线索
+    （斑疹 vs 斑片、丘疹 vs 斑块等主要由大小区分）。
+    """
+    boxes = np.asarray(boxes_xyxy, dtype=np.float64)
+    if boxes.size == 0:
+        return np.zeros((0, SIZE_FEAT_DIM), dtype=np.float32)
+    w = np.maximum(boxes[:, 2] - boxes[:, 0], 1.0)
+    h = np.maximum(boxes[:, 3] - boxes[:, 1], 1.0)
+    return np.stack([
+        np.log1p(w), np.log1p(h),
+        w / max(img_w, 1.0), h / max(img_h, 1.0),
+    ], axis=1).astype(np.float32)
+
+
 
 def find_image_for_json(json_path: Path) -> Path | None:
     stem = json_path.stem
@@ -128,6 +149,44 @@ def extract_crops_array(labeled_root, min_size=8):
     remap = {old: new for new, old in enumerate(present)}
     labels = np.array([remap[i] for i in raw_idx], dtype=np.int64)
     return crops_arr, labels, np.array(patients), class_names
+
+
+def extract_crop_sizes(labeled_root, min_size=8):
+    """按 extract_crops_array 的同一顺序，返回每个病灶框的显式尺寸特征 [N,4]。
+
+    与 extract_crops_array 走完全相同的遍历/过滤逻辑（sorted rglob、decode、
+    min_size、parse_label、PRIORITY），只是不裁剪 crop 而计算尺寸特征，
+    因此行序严格对齐，供 lesion_classifier 直接与 crops 拼接使用。
+    """
+    labeled = Path(labeled_root)
+    sizes = []
+    for jp in sorted(labeled.rglob("*.json")):
+        img_path = find_image_for_json(jp)
+        if img_path is None:
+            continue
+        img = cv2.imdecode(np.fromfile(str(img_path), dtype=np.uint8), cv2.IMREAD_COLOR)
+        if img is None:
+            continue
+        img_h, img_w = img.shape[:2]
+        data = json.loads(jp.read_text(encoding="utf-8"))
+        for s in data.get("shapes", []):
+            if s.get("shape_type", "rectangle") != "rectangle":
+                continue
+            pts = s.get("points") or []
+            if len(pts) < 2:
+                continue
+            xs = [p[0] for p in pts]; ys = [p[1] for p in pts]
+            x1, y1, x2, y2 = int(min(xs)), int(min(ys)), int(max(xs)), int(max(ys))
+            if x2 - x1 < min_size or y2 - y1 < min_size:
+                continue
+            dets = parse_label(s.get("label", ""))
+            if not dets:
+                continue
+            _lab = next((p for p in PRIORITY if p in dets), dets[0])
+            sizes.append(box_size_features(
+                np.array([[x1, y1, x2, y2]], dtype=np.float64), img_w, img_h)[0])
+    return np.array(sizes, dtype=np.float32)
+
 
 
 def load_or_extract(labeled_root, min_size, cache_dir):

@@ -33,7 +33,7 @@ if str(_PROJECT_ROOT) not in sys.path:
 
 from derm1m_diagnosis.lesion_detector import LesionDetector  # noqa: E402
 from derm1m_diagnosis.morphology_embedding import (           # noqa: E402
-    build_encoder, LESION_ZH,
+    build_encoder, LESION_ZH, box_size_features, SIZE_FEAT_DIM,
 )
 
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff", ".webp"}
@@ -59,7 +59,8 @@ def load_classifier(ckpt_path, device):
     from derm1m_diagnosis.lesion_classifier import LesionClassifierModel
     ck = torch.load(ckpt_path, map_location="cpu", weights_only=False)
     class_names = list(ck["class_names"])
-    model = LesionClassifierModel(len(class_names))
+    size_dim = int(ck.get("size_dim", SIZE_FEAT_DIM))
+    model = LesionClassifierModel(len(class_names), size_dim=size_dim)
     model.load_state_dict(ck["model_state_dict"])
     model.to(device).eval()
     return model, class_names
@@ -85,12 +86,13 @@ def embed_crops(encoder, crops, device, batch_size=32):
 
 
 @torch.no_grad()
-def classify_crops_classifier(classifier, crops, device, batch_size=32):
-    """深度分类器判类：返回 (preds[N], confs[N])。"""
+def classify_crops_classifier(classifier, crops, sizes, device, batch_size=32):
+    """深度分类器判类（含框尺寸显式特征）：返回 (preds[N], confs[N])。"""
     preds, confs = [], []
     for i in range(0, len(crops), batch_size):
         x = _crops_to_tensor(crops[i:i + batch_size], device)
-        prob = torch.softmax(classifier.classify(x), dim=1)
+        sz = torch.from_numpy(sizes[i:i + batch_size].astype(np.float32)).to(device)
+        prob = torch.softmax(classifier.classify(x, sz), dim=1)
         preds.append(prob.argmax(1).cpu().numpy())
         confs.append(prob.max(1).values.cpu().numpy())
     return np.concatenate(preds), np.concatenate(confs)
@@ -125,17 +127,21 @@ def predict_image(image_path, detector, device, score_thresh=None,
         return img, results
 
     crops = []
+    crop_boxes = []
     for (x1, y1, x2, y2) in boxes:
         x1, y1 = max(0, int(x1)), max(0, int(y1))
         x2, y2 = min(img_rgb.shape[1], int(x2)), min(img_rgb.shape[0], int(y2))
+        crop_boxes.append([x1, y1, x2, y2])
         if x2 <= x1 or y2 <= y1:
             crops.append(np.zeros((224, 224, 3), np.uint8))
             continue
         crop = img_rgb[y1:y2, x1:x2]
         crops.append(cv2.resize(crop, (224, 224), interpolation=cv2.INTER_AREA))
 
+    img_h, img_w = img_rgb.shape[:2]
     if classifier is not None:
-        preds, confs = classify_crops_classifier(classifier, crops, device)
+        sizes = box_size_features(np.array(crop_boxes, dtype=np.float64), img_w, img_h)
+        preds, confs = classify_crops_classifier(classifier, crops, sizes, device)
     else:
         embs = embed_crops(encoder, crops, device)
         preds, confs = classify_knn(embs, ref_emb, ref_labels, k)
