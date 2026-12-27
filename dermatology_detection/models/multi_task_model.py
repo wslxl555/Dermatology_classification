@@ -174,19 +174,17 @@ class MultiTaskEczemaModel(nn.Module):
             if "losses" in detection_output:
                 losses.update(detection_output["losses"])
 
-            # 计数回归损失 + 与检测软计数的调和损失
+            # 计数回归损失（直接监督：全局特征 -> 整图病灶总数）。
+            # 注意：不再使用 loss_count_consist（与检测软计数求和的调和损失）。
+            # 原实现把 count_pred（约=病灶数，~十几）与 soft_count（原始分数求和，
+            # 可达数百上千）强行对齐，会反向把 cls_prob 压到接近 0，导致检测头
+            # 分数全部低于阈值、一个框都出不来。计数由 loss_count 直接监督即可。
             if self.count_head is not None:
                 gt_count = torch.tensor(
                     [len(t.get("boxes", [])) for t in targets],
                     dtype=torch.float32, device=count_pred.device,
                 )
                 losses["loss_count"] = F.smooth_l1_loss(count_pred, gt_count)
-                if "soft_count" in detection_output:
-                    losses["loss_count_consist"] = F.smooth_l1_loss(
-                        count_pred, detection_output["soft_count"])
-                else:
-                    losses["loss_count_consist"] = torch.tensor(
-                        0.0, device=count_pred.device)
 
             # 疾病分类损失（在 trainer 中计算）
             result["losses"] = losses

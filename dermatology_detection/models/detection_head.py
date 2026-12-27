@@ -256,7 +256,7 @@ class LesionDetectionHead(nn.Module):
                     centerness[b],
                     stride,
                     (H_in, W_in),
-                    score_thresh=0.05,
+                    score_thresh=0.001,
                 )
                 if boxes is not None:
                     all_boxes[b].append(boxes)

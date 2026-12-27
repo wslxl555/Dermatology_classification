@@ -371,11 +371,13 @@ def train_detector(labeled_root, device, epochs=20, batch_size=4, image_size=512
         model.train()
         t0 = time.time()
         tot_loss = 0.0
+        term_sums = {}
         for images, targets in tr_dl:
             images = images.to(device)
             targets = [{k: v.to(device) for k, v in t.items()} for t in targets]
             opt.zero_grad()
-            losses = sum(model(images, targets)["losses"].values())
+            out = model(images, targets)
+            losses = sum(out["losses"].values())
             if not torch.isfinite(losses):
                 print(f"[NaN/Inf] epoch {ep} loss 非有限 ({losses.item():.4f})，跳过本次更新",
                       flush=True)
@@ -383,13 +385,17 @@ def train_detector(labeled_root, device, epochs=20, batch_size=4, image_size=512
             losses.backward()
             opt.step()
             tot_loss += losses.item()
+            for k, v in out["losses"].items():
+                term_sums[k] = term_sums.get(k, 0.0) + float(v.item())
         sched.step()
 
         avg_loss = tot_loss / max(len(tr_dl), 1)
+        term_str = " ".join(f"{k}={term_sums[k] / max(len(tr_dl), 1):.3f}"
+                            for k in sorted(term_sums))
         res = eval_detection_pr(model, va_dl, device)
         if res is not None:
             cnt = eval_count(model, va_dl, device)
-            print(f"Epoch {ep:2d} | {time.time()-t0:5.1f}s | loss {avg_loss:.4f} "
+            print(f"Epoch {ep:2d} | {time.time()-t0:5.1f}s | loss {avg_loss:.4f} [{term_str}] "
                   f"| rec@0.5={res['best_recall']:.4f} prec@0.5={res['best_precision']:.4f} "
                   f"F1={res['best_f1']:.4f} thr={res['best_thresh']:.3f} "
                   f"PR-AUC={res['pr_auc']:.4f} "
@@ -399,7 +405,7 @@ def train_detector(labeled_root, device, epochs=20, batch_size=4, image_size=512
                 best_f1 = res["best_f1"]
                 best_state = {k: v.cpu().clone() for k, v in model.state_dict().items()}
         else:
-            print(f"Epoch {ep:2d} | {time.time()-t0:5.1f}s | loss {avg_loss:.4f} "
+            print(f"Epoch {ep:2d} | {time.time()-t0:5.1f}s | loss {avg_loss:.4f} [{term_str}] "
                   f"| [warn] 检测评估返回 None（详见 eval_detection_pr 告警）", flush=True)
 
     if best_state is None:
