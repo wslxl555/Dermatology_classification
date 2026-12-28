@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 import time
 from pathlib import Path
@@ -29,6 +30,7 @@ import cv2
 import numpy as np
 import torch
 from torch.utils.data import DataLoader, Dataset
+from torchvision.ops import nms
 from sklearn.model_selection import train_test_split
 
 _PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -342,9 +344,9 @@ def draw_pr_curve(res, out_png):
     print(f"PR 曲线已保存: {out_png}")
 
 
-def train_detector(labeled_root, device, epochs=20, batch_size=4, image_size=512,
+def train_detector(labeled_root, device, epochs=20, batch_size=4, image_size=1024,
                    lr=1e-4, val_size=0.15, seed=42, ckpt_path=None,
-                   pretrained=DEFAULT_PRETRAINED):
+                   pretrained=DEFAULT_PRETRAINED, warmup_epochs=3, min_lr=1e-6):
     torch.manual_seed(seed)
     samples = scan_lesion_boxes(labeled_root)
     print(f"扫描 {len(samples)} 张带标注图片（二值定位）")
@@ -363,7 +365,16 @@ def train_detector(labeled_root, device, epochs=20, batch_size=4, image_size=512
         print(f"[warn] 未找到预训练检测器 {pretrained}，backbone 将随机初始化")
     params = [p for p in model.parameters() if p.requires_grad]
     opt = torch.optim.AdamW(params, lr=lr, weight_decay=1e-4)
-    sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=epochs)
+    # 学习率调度：线性 warmup + 余弦衰减到 min_lr（对齐预训练配方 TRAINING_CONFIG）
+    min_lr_factor = min_lr / lr
+
+    def lr_lambda(ep):
+        if ep < warmup_epochs:
+            return (ep + 1) / max(warmup_epochs, 1)
+        progress = (ep - warmup_epochs) / max(epochs - warmup_epochs, 1)
+        return min_lr_factor + (1.0 - min_lr_factor) * 0.5 * (1.0 + math.cos(math.pi * progress))
+
+    sched = torch.optim.lr_scheduler.LambdaLR(opt, lr_lambda)
 
     best_f1 = 0.0
     best_state = None
@@ -383,6 +394,7 @@ def train_detector(labeled_root, device, epochs=20, batch_size=4, image_size=512
                       flush=True)
                 continue
             losses.backward()
+            torch.nn.utils.clip_grad_norm_(params, 1.0)
             opt.step()
             tot_loss += losses.item()
             for k, v in out["losses"].items():
@@ -444,7 +456,7 @@ class LesionDetector:
     def __init__(self, checkpoint, device):
         self.device = device
         ck = torch.load(checkpoint, map_location="cpu", weights_only=False)
-        self.image_size = ck.get("image_size", 512)
+        self.image_size = ck.get("image_size", 1024)
         self.score_thresh = float(ck.get("score_thresh", 0.3))
         self.model = build_detector(num_classes=1)
         self.model.load_state_dict(ck["model_state_dict"], strict=False)
@@ -472,14 +484,13 @@ class LesionDetector:
         keep = scores >= score_thresh
         boxes = boxes[keep]
         scores = scores[keep]
-        # 与计数回归头调和：回归计数作为先验，裁剪低置信度多余框
-        count_pred = out.get("count_pred")
-        if count_pred is not None and boxes.shape[0] > 0:
-            n_reg = max(1, int(round(float(count_pred[0].cpu().numpy()))))
-            if boxes.shape[0] > n_reg:
-                order = torch.argsort(scores, descending=True)
-                boxes = boxes[order[:n_reg]]
-                scores = scores[order[:n_reg]]
+        # 不再用计数回归头硬截断到 round(count_pred) 个框：count_pred 常偏向
+        # 数据集均值（~14），会裁掉密集图里真正检出的病灶。这里只做 NMS 去重
+        # （阈值较严，抑制同病灶在不同 FPN 层级产生的多尺度嵌套框）。
+        if boxes.shape[0] > 0:
+            keep_idx = nms(boxes, scores, iou_threshold=0.4)
+            boxes = boxes[keep_idx]
+            scores = scores[keep_idx]
         boxes = boxes.cpu().numpy() * np.array([w / s, h / s, w / s, h / s])
         scores = scores.cpu().numpy()
         return boxes, scores
@@ -490,7 +501,7 @@ def main():
     ap.add_argument("--labeled_root", type=str, default=str(_PROJECT_ROOT / "labeled"))
     ap.add_argument("--epochs", type=int, default=20)
     ap.add_argument("--batch_size", type=int, default=4)
-    ap.add_argument("--image_size", type=int, default=512)
+    ap.add_argument("--image_size", type=int, default=1024)
     ap.add_argument("--lr", type=float, default=1e-4)
     ap.add_argument("--pretrained", type=str, default=str(DEFAULT_PRETRAINED),
                     help="皮肤病预训练检测器 checkpoint（convnext_tiny + FCOS）")

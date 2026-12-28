@@ -83,7 +83,7 @@ fi
 
 echo ""
 echo "=== [1/4] 训练病灶定位检测头（二值 + 计数回归头，皮肤病预训练）==="
-python derm1m_diagnosis/lesion_detector.py --epochs 50 --batch_size 4 \
+python derm1m_diagnosis/lesion_detector.py --epochs 25 --batch_size 4 \
   --pretrained dermatology_detection/outputs/checkpoints/best.pth
 
 echo ""
@@ -92,7 +92,7 @@ python derm1m_diagnosis/run_gpu_experiment.py --epochs 50 --batch_size 64
 
 echo ""
 echo "=== [3/4] 深度病灶分类器（ResNet50 深头 + class-balanced）==="
-python derm1m_diagnosis/lesion_classifier.py --epochs 50 --batch_size 64
+python derm1m_diagnosis/lesion_classifier.py --epochs 30 --batch_size 64
 
 if [ "$COMPARE" = "1" ]; then
   echo ""
