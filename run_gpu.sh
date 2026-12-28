@@ -12,9 +12,9 @@
 #                          lesion_classifier.py / predict_lesions.py）
 #   - 本脚本 run_gpu.sh
 #
-# 主路线（二值检测定位 + 计数回归 + 深度分类器判类）：
-#   [1] 训练病灶定位检测头（二值 + 计数回归头，皮肤病预训练）
-#       -> outputs/lesion_detector.pth（含 F1 最优点阈值）+ lesion_detector.pr.png
+# 主路线（检测定位 + 深度分类器判类）：
+#   [1] 训练病灶定位检测头（默认 COCO 预训练 Faster R-CNN；--detector fcos 切回 FCOS）
+#       -> outputs/lesion_detector_rcnn.pth 或 outputs/lesion_detector.pth
 #   [2] 学习 14 类皮损形态 embedding（微调 ResNet50） -> morph_embedder_gpu.pth / morph_embeddings_gpu.npz
 #   [3] 深度病灶分类器（ResNet50+深头，class-balanced） -> outputs/lesion_classifier.pth
 #       （输出分频率类病灶名 F1）
@@ -24,16 +24,18 @@
 #   [对比] 训练 14 类检测头 -> outputs/lesion_detector_multiclass.pth
 #
 # 用法：
-#   bash run_gpu.sh                          # 主路线 [1]+[2]+[3]+[4]
+#   bash run_gpu.sh                          # 主路线 [1]+[2]+[3]+[4]，默认 RCNN 检测头
+#   bash run_gpu.sh --detector fcos          # 用 FCOS 检测头（含计数回归）
 #   bash run_gpu.sh --compare                # 主路线 + 对比路线（14 类检测头）
 #   bash run_gpu.sh --predict /path/img.jpg  # 只跑 [4] 推理（前几步产物已存在）
 # =============================================================================
 set -e
 
-# 解析参数：--compare（额外跑 14 类检测头）/ --predict [图]（只跑推理）/ --skip-install
+# 解析参数：--compare / --predict [图] / --detector rcnn|fcos / --skip-install
 COMPARE=0
 PREDICT=0
 PREDICT_PATH=""
+DETECTOR="rcnn"
 SKIP_INSTALL=0
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -44,6 +46,10 @@ while [ $# -gt 0 ]; do
     --skip-install)
       SKIP_INSTALL=1
       shift
+      ;;
+    --detector)
+      DETECTOR="$2"
+      shift 2
       ;;
     --predict)
       PREDICT=1
@@ -56,7 +62,7 @@ while [ $# -gt 0 ]; do
       ;;
     *)
       echo "未知参数: $1" >&2
-      echo "用法: bash run_gpu.sh [--compare] [--predict /path/img.jpg] [--skip-install]" >&2
+      echo "用法: bash run_gpu.sh [--compare] [--predict /path/img.jpg] [--detector rcnn|fcos] [--skip-install]" >&2
       exit 2
       ;;
   esac
@@ -64,15 +70,24 @@ done
 
 cd "$(dirname "$0")"
 
+# 检测头 checkpoint（rcnn 或 fcos）
+if [ "$DETECTOR" = "rcnn" ]; then
+  DET_CKPT="derm1m_diagnosis/outputs/lesion_detector_rcnn.pth"
+else
+  DET_CKPT="derm1m_diagnosis/outputs/lesion_detector.pth"
+fi
+
 # 只跑推理模式（--predict）：跳过 [1][2][3] 训练，直接用已有 checkpoint
 if [ "$PREDICT" = "1" ]; then
   echo ""
   echo "=== [4/4] 端到端推理（检测→裁剪→判类，默认深度分类器）==="
   if [ -n "$PREDICT_PATH" ]; then
     python derm1m_diagnosis/predict_lesions.py \
+      --detector "$DET_CKPT" \
       --classifier derm1m_diagnosis/outputs/lesion_classifier.pth --image "$PREDICT_PATH"
   else
     python derm1m_diagnosis/predict_lesions.py \
+      --detector "$DET_CKPT" \
       --classifier derm1m_diagnosis/outputs/lesion_classifier.pth --dir labeled/predict/
   fi
   echo ""
@@ -81,10 +96,16 @@ if [ "$PREDICT" = "1" ]; then
   exit 0
 fi
 
-echo ""
-echo "=== [1/4] 训练病灶定位检测头（二值 + 计数回归头，皮肤病预训练）==="
-python derm1m_diagnosis/lesion_detector.py --epochs 25 --batch_size 4 \
-  --pretrained dermatology_detection/outputs/checkpoints/best.pth
+if [ "$DETECTOR" = "rcnn" ]; then
+  echo ""
+  echo "=== [1/4] 训练病灶定位检测头（COCO 预训练 Faster R-CNN，二值）==="
+  python derm1m_diagnosis/lesion_detector_rcnn.py --epochs 15 --batch_size 4
+else
+  echo ""
+  echo "=== [1/4] 训练病灶定位检测头（FCOS + 计数回归头，皮肤病预训练）==="
+  python derm1m_diagnosis/lesion_detector.py --epochs 25 --batch_size 4 \
+    --pretrained dermatology_detection/outputs/checkpoints/best.pth
+fi
 
 echo ""
 echo "=== [2/4] 学习 14 类皮损形态 embedding（微调 ResNet50）==="
@@ -102,7 +123,7 @@ fi
 
 echo ""
 echo "=== [4/4] 端到端推理（检测→裁剪→判类，默认深度分类器）==="
-python derm1m_diagnosis/predict_lesions.py --classifier derm1m_diagnosis/outputs/lesion_classifier.pth --dir labeled/predict/
+python derm1m_diagnosis/predict_lesions.py --detector "$DET_CKPT" --classifier derm1m_diagnosis/outputs/lesion_classifier.pth --dir labeled/predict/
 echo "推理（提供 --predict <图>）。手动运行："
 echo "  python derm1m_diagnosis/predict_lesions.py --classifier derm1m_diagnosis/outputs/lesion_classifier.pth --image /path/test.jpg"
 echo "  # 或用 embedding+kNN 判类（不带 --classifier）"
@@ -110,7 +131,8 @@ echo "  # 或用 embedding+kNN 判类（不带 --classifier）"
 echo ""
 echo "=== 完成 ==="
 echo "产物在 derm1m_diagnosis/outputs/ 下："
-echo "  lesion_detector.pth              病灶定位检测头（二值 + 计数回归头）"
+echo "  lesion_detector.pth              病灶定位检测头（FCOS + 计数回归头）"
+echo "  lesion_detector_rcnn.pth         病灶定位检测头（COCO 预训练 Faster R-CNN）"
 echo "  lesion_detector.pr.png           定位检测 val PR 曲线（F1 最优点已标）"
 echo "  morph_embedder_gpu.pth           形态 encoder（crop→2048 维）"
 echo "  morph_embeddings_gpu.npz         14 类参考 embedding"
