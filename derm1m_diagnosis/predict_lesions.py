@@ -31,7 +31,14 @@ _PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(_PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(_PROJECT_ROOT))
 
-from derm1m_diagnosis.lesion_detector import LesionDetector  # noqa: E402
+def load_detector(detector_path, device):
+    """根据 checkpoint 自动识别检测头类型：RCNN（含 min_size 键）或 FCOS。"""
+    ck = torch.load(detector_path, map_location="cpu", weights_only=False)
+    if "min_size" in ck:
+        from derm1m_diagnosis.lesion_detector_rcnn import LesionDetectorRCNN
+        return LesionDetectorRCNN(detector_path, device)
+    from derm1m_diagnosis.lesion_detector import LesionDetector
+    return LesionDetector(detector_path, device)
 from derm1m_diagnosis.morphology_embedding import (           # noqa: E402
     build_encoder, LESION_ZH, box_size_features, SIZE_FEAT_DIM,
 )
@@ -121,10 +128,10 @@ def predict_image(image_path, detector, device, score_thresh=None,
         raise FileNotFoundError(f"无法读取图片: {image_path}")
     img_rgb = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
 
-    boxes, scores = detector.detect(img_rgb, score_thresh)
+    boxes, scores, count_reg = detector.detect(img_rgb, score_thresh)
     results = []
     if len(boxes) == 0:
-        return img, results
+        return img, results, count_reg
 
     crops = []
     crop_boxes = []
@@ -153,7 +160,7 @@ def predict_image(image_path, detector, device, score_thresh=None,
             "confidence": round(float(confs[i]), 4),
             "det_score": round(float(score), 4),
         })
-    return img, results
+    return img, results, count_reg
 
 
 def draw_annotations(img_bgr, results, class_names, out_path):
@@ -187,7 +194,7 @@ def main():
 
     device = args.device or ("cuda" if torch.cuda.is_available() else "cpu")
 
-    detector = LesionDetector(args.detector, device)
+    detector = load_detector(args.detector, device)
 
     classifier = None
     encoder = ref_emb = ref_labels = None
@@ -207,15 +214,16 @@ def main():
     out_dir.mkdir(parents=True, exist_ok=True)
     all_results = {}
     for p in paths:
-        img, results = predict_image(p, detector, device, args.score_thresh,
-                                     classifier, encoder, ref_emb, ref_labels, args.k)
+        img, results, count_reg = predict_image(p, detector, device, args.score_thresh,
+                                                classifier, encoder, ref_emb, ref_labels, args.k)
         # 补上类别名
         for r in results:
             cls = class_names[r["class_idx"]]
             r["class"] = cls
             r["class_zh"] = LESION_ZH.get(cls, cls)
         all_results[str(p)] = results
-        print(f"\n【{p.name}】检出 {len(results)} 个病灶:")
+        n_count = int(round(count_reg)) if count_reg is not None else len(results)
+        print(f"\n【{p.name}】病灶数量(计数回归)={n_count}，检出并判类 {len(results)} 个:")
         for r in results:
             print(f"  {r['class_zh']}({r['class']}) conf={r['confidence']:.3f} "
                   f"bbox={r['bbox']}")

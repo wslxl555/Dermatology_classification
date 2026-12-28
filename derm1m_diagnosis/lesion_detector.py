@@ -344,7 +344,7 @@ def draw_pr_curve(res, out_png):
     print(f"PR 曲线已保存: {out_png}")
 
 
-def train_detector(labeled_root, device, epochs=20, batch_size=4, image_size=1024,
+def train_detector(labeled_root, device, epochs=20, batch_size=4, image_size=512,
                    lr=1e-4, val_size=0.15, seed=42, ckpt_path=None,
                    pretrained=DEFAULT_PRETRAINED, warmup_epochs=3, min_lr=1e-6):
     torch.manual_seed(seed)
@@ -456,7 +456,7 @@ class LesionDetector:
     def __init__(self, checkpoint, device):
         self.device = device
         ck = torch.load(checkpoint, map_location="cpu", weights_only=False)
-        self.image_size = ck.get("image_size", 1024)
+        self.image_size = ck.get("image_size", 512)
         self.score_thresh = float(ck.get("score_thresh", 0.3))
         self.model = build_detector(num_classes=1)
         self.model.load_state_dict(ck["model_state_dict"], strict=False)
@@ -464,10 +464,10 @@ class LesionDetector:
 
     @torch.no_grad()
     def detect(self, img_rgb, score_thresh=None):
-        """返回 (boxes[N,4] 原图坐标, scores[N])。
+        """返回 (boxes[N,4] 原图坐标, scores[N], count_reg[float|None])。
 
-        score_thresh 为 None 时用检测头保存的 F1 最优点阈值；随后与计数回归头调和：
-        若回归计数少于检出框数，则按分数保留前 round(count) 个框。
+        score_thresh 为 None 时用检测头保存的 F1 最优点阈值。count_reg 为计数
+        回归头预测的整图病灶总数（模型无计数头时为 None）。
         """
         if score_thresh is None:
             score_thresh = self.score_thresh
@@ -491,9 +491,11 @@ class LesionDetector:
             keep_idx = nms(boxes, scores, iou_threshold=0.4)
             boxes = boxes[keep_idx]
             scores = scores[keep_idx]
+        count_pred = out.get("count_pred")
+        count_reg = float(count_pred[0].cpu().numpy()) if count_pred is not None else None
         boxes = boxes.cpu().numpy() * np.array([w / s, h / s, w / s, h / s])
         scores = scores.cpu().numpy()
-        return boxes, scores
+        return boxes, scores, count_reg
 
 
 def main():
@@ -501,7 +503,7 @@ def main():
     ap.add_argument("--labeled_root", type=str, default=str(_PROJECT_ROOT / "labeled"))
     ap.add_argument("--epochs", type=int, default=20)
     ap.add_argument("--batch_size", type=int, default=4)
-    ap.add_argument("--image_size", type=int, default=1024)
+    ap.add_argument("--image_size", type=int, default=512)
     ap.add_argument("--lr", type=float, default=1e-4)
     ap.add_argument("--pretrained", type=str, default=str(DEFAULT_PRETRAINED),
                     help="皮肤病预训练检测器 checkpoint（convnext_tiny + FCOS）")
